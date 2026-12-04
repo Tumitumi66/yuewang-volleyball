@@ -1777,8 +1777,8 @@ function tick(match,dt){
  const live=match.state==='rally',rest=match.state==='interval';
  for(const p of match.players){
   const speed=p.moveSpeed||0;
-  const cost=live?(speed>.55?.11+speed*speed*.058: -.25):
-   match.state==='prepare'&&speed>1.5?speed*.14:rest?-4.0:-1.25;
+  const cost=live?(speed>.55?.11+speed*speed*.058: 0):
+   match.state==='prepare'&&speed>1.5?speed*.14:0;
   drain(p,cost*dt/(p.skills?.endurance||1));
  }
  for(const group of match.bench)for(const p of group)drain(p,-(rest?5.4:1.95)*dt);
@@ -1903,7 +1903,20 @@ const CLUBS=[
 ];
 const hash=id=>{let h=2166136261;for(const c of id)h=Math.imul(h^c.charCodeAt(0),16777619);return h>>>0;};
 const clamp=(n,lo,hi)=>Math.max(lo,Math.min(hi,n));
-function ability(id,first,year){
+function ability(id,entry,year){
+ const h=hash(id),experience=clamp(year-entry,0,2);
+ const type=TYPES[h%4],age=15+experience;
+ const attributes=Object.fromEntries(Object.keys(ATTRIBUTES).map((kind,i)=>{
+  const variation=(hash(id+kind)%19)-9,focus=type===kind?13:0;
+  const career=(experience-1)*(1+hash(kind+id)%3);
+  const season=experience?hash(id+kind+year)%3-1:0;
+  return [kind,clamp(71+variation+focus+career+season+(i===4?3:0),52,97)];
+ }));
+ return {type,age,...attributes};
+}
+
+// Reconstruct graduation honors in saves written before grade-based ratings.
+function legacyAbility(id,first,year){
  const h=hash(id),experience=Math.max(0,year-first),youth=id.startsWith('u');
  const type=TYPES[h%4],age=(youth?18+h%4:22+h%10)+experience;
  const attributes=Object.fromEntries(Object.keys(ATTRIBUTES).map((kind,i)=>{
@@ -1960,7 +1973,7 @@ function project(base,lineups=defaultLineups(base),year=1,enrollments={}){
   const lineup=lineups[t.id],members=lineup.map((id,i)=>{
    const p=catalog(base,id);
    const player={...p,grade:clamp(year-entryYear(p,enrollments)+1,1,3),
-    number:String(i+1).padStart(2,'0'),teamId:t.id,profile:ability(id,p.first,year)};
+    number:String(i+1).padStart(2,'0'),teamId:t.id,profile:ability(id,entryYear(p,enrollments),year)};
    players[id]=player;
    return player;
   });
@@ -1968,7 +1981,7 @@ function project(base,lineups=defaultLineups(base),year=1,enrollments={}){
    playbook:STYLES[t.style].mode,playerIds:lineup.slice(0,3),servingOrder:lineup.slice(0,3)};
  });
  const stars=rankPlayers(Object.values(players).filter(p=>playerRating(p)>=STAR_RATING)).map(p=>p.id);
- return {...base,players,teams,year,stars};
+ return {...base,players,teams,year,stars,enrollments};
 }
 function playerRating(p){return Object.keys(ATTRIBUTES).reduce((n,k)=>n+p.profile[k],0)/5;}
 function rankPlayers(players){return [...players].sort((a,b)=>playerRating(b)-playerRating(a)||a.id.localeCompare(b.id));}
@@ -1980,7 +1993,7 @@ function strength(club){
  const stats=teamRatings(club),focus=stats[STYLES[club.style].lead||'technique'];
  return Object.values(stats).reduce((a,b)=>a+b,0)/5*.76+focus*.24;
 }
-const api={STYLES,ATTRIBUTES,GRADES,NEWCOMER_POOL,STAR_RATING,hash,ability,catalog,entryYear,expand,defaultLineups,project,validLineups,
+const api={STYLES,ATTRIBUTES,GRADES,NEWCOMER_POOL,STAR_RATING,hash,ability,legacyAbility,catalog,entryYear,expand,defaultLineups,project,validLineups,
  playerRating,rankPlayers,teamRatings,strength};
 root.YWProfiles=api;if(typeof module!=='undefined')module.exports=api;
 })(typeof window==='undefined'?globalThis:window);
@@ -2267,7 +2280,7 @@ class Season{
   const teams=this.roster.teams;
   // Rotate first choice so the same school never gets priority every year.
   for(let i=0;i<teams.length;i++){
-   const team=teams[(i+year-2)%teams.length],graduates=[],recruits=[];
+   const team=teams[(i+year-2)%teams.length],graduates=[],recruits=[],missed=[];
    lineups[team.id]=team.members.map((player,slot)=>{
     if(player.grade<3){
      if(Object.hasOwn(this.enrollments,player.id))enrollments[player.id]=this.enrollments[player.id];
@@ -2276,13 +2289,28 @@ class Season{
     graduates.push(player.id);
     const role=['power','technique','defense'][slot%3],focus=P.STYLES[team.style].lead||role;
     const score=p=>p[focus]*.49+p[role]*.28+p.endurance*.14+p.agility*.09;
-    let best=0;
-    for(let j=1;j<pool.length;j++)if(score(pool[j].profile)>score(pool[best].profile))best=j;
+    // Reserve the first vacancy for a freshman. Older candidates must fit the role and accept.
+    const targetGrade=recruits.length?2+P.hash(team.id+year+slot)%2:1;
+    let best=-1,bestScore=-Infinity;
+    if(targetGrade>1){
+     for(const [j,candidate] of pool.entries()){
+      const fit=score(P.ability(candidate.id,year-targetGrade+1,year));
+      if(fit>=78&&fit>bestScore){best=j;bestScore=fit;}
+     }
+     if(best>=0&&P.hash(pool[best].id+team.id)%100<(targetGrade===2?55:35)){
+      enrollments[pool[best].id]=year-targetGrade+1;
+     }else{missed.push(targetGrade);best=-1;}
+    }
+    if(best<0){
+     best=0;
+     for(let j=1;j<pool.length;j++)if(score(pool[j].profile)>score(pool[best].profile))best=j;
+    }
     const [{id}]=pool.splice(best,1);
     recruits.push(id);
     return id;
    });
-   if(graduates.length)intake.push({team:team.id,graduates,recruits});
+   if(graduates.length)intake.push({team:team.id,graduates,recruits,missed,
+    previousStrength:P.strength(team),stars:graduates.filter(id=>this.roster.stars.includes(id))});
   }
   const archive=[...this.archive,{year:this.year,...this.winner(),appearances:Object.fromEntries(this.appearances())}];
   return new Season(this.base,year,lineups,archive,enrollments,intake);
@@ -2305,10 +2333,20 @@ class Season{
   const intake=legacy?[]:data.intake;
   if(!Array.isArray(intake)||intake.length>base.teams.length||new Set(intake.map(i=>i?.team)).size!==intake.length||
      intake.some(i=>!i||!Object.hasOwn(lineups,i.team)||!Array.isArray(i.graduates)||!Array.isArray(i.recruits)||
+      (i.stars!==undefined&&(!Array.isArray(i.stars)||!i.stars.every(id=>i.graduates.includes(id))))||
+      (i.missed!==undefined&&(!Array.isArray(i.missed)||!i.missed.every(g=>g===2||g===3)))||
       i.graduates.length!==i.recruits.length||i.recruits.length>6||
       !i.graduates.every(id=>P.catalog(base,id)?.first<year&&!active.includes(id))||
       !i.recruits.every(id=>P.catalog(base,id)?.entryYear===year&&lineups[i.team].includes(id))))invalid();
-  const m=new Season(base,year,lineups,archive,enrollments,intake);
+  const records=intake.map(record=>{
+   if(record.stars)return record;
+   const stars=record.graduates.filter(id=>{
+    const profile=P.legacyAbility(id,P.catalog(base,id).first,year-1);
+    return P.playerRating({profile})>=P.STAR_RATING;
+   });
+   return {...record,stars};
+  });
+  const m=new Season(base,year,lineups,archive,enrollments,records);
   if(data.format===undefined)return m;
   m.started=data.started;m.midseasonClosed=!!data.midseasonClosed;
   if(data.finalClubs){
@@ -2618,10 +2656,10 @@ function mount(controller){
  function recruiting(){
   const m=season(),wrap=node('section','season-panel market-page'),grid=node('div','market-grid');
   const recruited=new Set(m.intake.flatMap(i=>i.recruits));
-  const detail=m.stage==='complete'?'本赛季已结束，开启下一赛季时三年级毕业，教练招收一年级补位。':
-   '赛季交替时升年级。三年级毕业后，由各校教练根据阵容需要招新。';
+  const detail=m.stage==='complete'?'本赛季已结束，开启下一赛季时三年级毕业，教练招新。':
+   '赛季交替时升年级。每校优先招一年级，二、三年级邀约未成时由一年级补位。';
   wrap.append(detailsHeader('第 '+m.year+' 赛季 · 招生与毕业',detail));
-  if(recruited.size)wrap.append(node('p','market-window open','本赛季已招收 '+recruited.size+' 名一年级球员'));
+  if(recruited.size)wrap.append(node('p','market-window open','本赛季已招收 '+recruited.size+' 名球员'));
   const filters=node('div','league-actions market-tabs');
   for(const [key,label] of [...P.GRADES.map((label,i)=>[i+1,label]),[0,'毕业记录']]){
    const pick=button(label,()=>{gradeFilter=key;render();},gradeFilter===key?'current':'');
@@ -2635,9 +2673,17 @@ function mount(controller){
    if(!players.length)continue;
    const card=node('article','market-offer'),head=node('header');
    head.append(teamBadge(team),node('strong',null,team.name));card.append(head);
+   const rating=P.strength(team).toFixed(1);
+   const previous=graduation?.previousStrength;
+   card.append(node('p','market-reason','首发实力 '+(Number.isFinite(previous)?previous.toFixed(1)+' → ':'')+rating));
+   if(gradeFilter===1&&graduation?.missed?.length){
+    const grades=[...new Set(graduation.missed)].map(g=>P.GRADES[g-1]).join('、');
+    card.append(node('p','market-reason',grades+'邀约未成，由一年级补位'));
+   }
    for(const p of players){
     const row=node('p','market-reason',p.name+' · '+(gradeFilter===0?'已毕业':
-     recruited.has(p.id)?'本赛季入部':P.STYLES[p.profile.type].label));
+     recruited.has(p.id)?(p.grade===1?'新生入部':'转入球队'):P.STYLES[p.profile.type].label));
+    if((gradeFilter?m.roster.stars:graduation?.stars)?.includes(p.id))row.append(starMark());
     card.append(row);
    }
    grid.append(card);
@@ -2894,7 +2940,7 @@ class Match{
  // Target open seams / corners, with actual trajectory errors and reception outcomes.
  const opponents=this.players.filter(q=>q.team!==p.team),candidates=Array.from({length:5},()=>({x:-side*this.rng.range(...profile.deep),y:this.rng.range(-3.95,3.95),z:.105}));candidates.sort((a,b)=>{const seam=this.coachOrder(p.team)==='seam';
   const gap=t=>{
-   const distances=opponents.map(q=>Math.hypot(t.x-q.x,t.y-q.y)).sort((a,b)=>a-b);
+   const distances=opponents.map(q=>Math.hypot(t.x-q.x,t.y-q.y)/C.pace(q)).sort((a,b)=>a-b);
    return distances[0]+(seam?Math.max(0,1.3-Math.abs(distances[1]-distances[0])):0);
   };
   return gap(b)-gap(a);});this.rallyService={team:p.team,kind:this.serveStyle,received:false};this.serveStats[this.serveStyle]??={attempts:0,aces:0,errors:0};this.serveStats[this.serveStyle].attempts++;this.launch(p,this.serveStyle,candidates[0],profile.duration);}
@@ -2935,8 +2981,8 @@ class Match{
     kind==='backAttack'&&p.role!==2?.12:ATTACKS.has(kind)&&p.role!==0?.07:0;
    return {p,time,rank:time+reaction+roleBias+abilityBias,reaction};
   }).sort((a,b)=>a.rank-b.rank);
-  const best=candidates[0];
-  if(!best||best.time+fastRead>dest.t+.09)return null;
+  const best=candidates.find(q=>q.time+fastRead<=dest.t+.09);
+  if(!best)return null;
   return {p:best.p,kind,...dest,age:0,react:(T.isPower(this.lastHit?.kind)?(this.roster.profiled?Math.min(.073,best.reaction):.065):
     this.roster.profiled?best.reaction:best.p.skills?.reaction??.12)+fastRead*.52,jumped:false};
  }
@@ -3589,7 +3635,7 @@ root.YWCeremony={make};
 
 ;
 (function(root){
-const PLAYABLE=new Set(['hit','point','setWon','finished','bounce']);
+const PLAYABLE=new Set(['hit','point','setWon','finished','bounce','land']);
 const POWER=new Set(['spike','backAttack']);
 const PASS=new Set(['receive','overheadDig','dive','oneArmSave','return']);
 const SOFT=new Set(['set','jumpSet','quickSet','backSet','tip','dump']);
@@ -3685,36 +3731,38 @@ function make(){
   envelope(gain.gain,now,volume,attack,length);
   node.connect(filter);filter.connect(gain);route(gain,pan,wet);node.start(now,Math.random()*1.1);node.stop(now+length+.012);
  }
- function cheer(final,home){
-  const pan=home?-.46:.46,volume=home?1:.82,duration=final?1.64:1.14;
+ function cheer(final,home,point=false){
+  const pan=home?-.46:.46,volume=(home?1:.82)*(point?.67:1),duration=point?.85:final?1.64:1.14;
   // Stagger the voices so the reaction reads as people calling from the stands.
-  const voices=final?[167,244,291,202,352]:[185,273,225];
+  const voices=point?[178,261,312]:final?[167,244,291,202,352]:[185,273,225];
   for(const [i,freq] of voices.entries()){
+   const pitch=freq*(.94+.12*Math.random());
    const level=.10+(i%2)*.024;
-   tone({freq,fall:freq*(.88+i*.018),type:'sawtooth',formant:570+(i%3)*157,
+   tone({freq:pitch,fall:pitch*(.88+i*.018),type:'sawtooth',formant:570+(i%3)*157,
     volume:level*volume,length:.61+(i%3)*.10,attack:.061+i*.007,hold:.14,
     delay:.038+i*(final?.14:.11),pan:pan+(i%3-1)*.11,wet:.45});
   }
   rumble({hz:740,endHz:420,q:.54,volume:.115*volume,length:duration,attack:.17,pan,wet:.32});
-  const clapCount=final?10:7;
+  const clapCount=point?4:final?10:7;
   for(let i=0;i<clapCount;i++)rumble({hz:1800+(i%4)*180,endHz:1050,volume:.082*volume,length:.063,
    delay:.065+i*(duration-.16)/clapCount+Math.random()*.055,pan:pan+(i%3-1)*.14,wet:.24});
  }
  function hit(event){
   const power=clamp((event.speed||55)/100,.28,1.12);
   const pan=clamp((event.position?.x||0)/13,-.66,.66);
-  if(POWER.has(event.kind)){
+  const pitch=.96+.08*Math.random();
+  if(POWER.has(event.kind)||event.kind==='jumpServe'){
    const weight=.70+.30*power;
-   tone({freq:107+9*power,fall:43,volume:.34*weight,length:.138,attack:.0019,pan,wet:.25});
-   tone({freq:229,fall:107,volume:.148*weight,length:.067,attack:.0013,pan,wet:.18});
+   tone({freq:(158+20*power)*pitch,fall:71,volume:.37*weight,length:.205,attack:.0019,pan,wet:.25});
+   tone({freq:338*pitch,fall:158,volume:.19*weight,length:.098,attack:.0013,pan,wet:.18});
    rumble({hz:390,endHz:142,q:.83,volume:.29*weight,length:.108,attack:.002,pan,wet:.30});
-   rumble({hz:2460,endHz:1160,q:.82,volume:.32*weight,length:.041,attack:.0012,pan});
+   rumble({hz:2980*pitch,endHz:910,q:.64,volume:.40*weight,length:.061,wet:.65,attack:.0012,pan});
    return;
   }
   if(PASS.has(event.kind)){
    const weight=.77+.23*power;
-   tone({freq:196,fall:105,volume:.15*weight,length:.071,attack:.0024,pan,wet:.15});
-   rumble({hz:870,endHz:460,q:.96,volume:.23*weight,length:.061,attack:.0025,pan,wet:.19});
+   tone({freq:234*pitch,fall:123,volume:.19*weight,length:.104,attack:.0024,pan,wet:.15});
+   rumble({hz:1050*pitch,endHz:365,q:.82,volume:.26*weight,length:.079,attack:.0025,pan,wet:.19});
    rumble({hz:1770,endHz:950,volume:.094*weight,length:.031,attack:.0018,pan});
    return;
   }
@@ -3722,10 +3770,29 @@ function make(){
   tone({freq:soft?216:153+power*30,fall:soft?119:75,volume:(soft?.11:.22)*power,length:soft?.095:.13,pan});
   rumble({hz:soft?1460:1220+550*power,endHz:530,q:.82,volume:(soft?.10:.29)*power,length:soft?.084:.127,pan,wet:.1});
  }
- function applause(home){
-  const pan=home?-.26:.43;
-  for(let i=0;i<4;i++)rumble({hz:1370+i*120,endHz:780,volume:(home?.082:.065),
-   length:.052,attack:.0025,delay:.055*i+Math.random()*.069,pan:pan+(Math.random()-.5)*.28});
+ const plants=new WeakMap();
+ let nextStep=0;
+ function footfall(player,landing=false){
+  if(ctx.currentTime<nextStep)return;
+  nextStep=ctx.currentTime+.095;
+  const pan=clamp((player?.x||0)/13,-.66,.66);
+  const volume=landing?.068:.038;
+  tone({freq:144,fall:68,volume,length:.085,pan,wet:.42});
+  rumble({hz:indoors?1140:650,endHz:360,volume,length:.055,pan,wet:.37});
+  if(indoors&&(landing||player?.motion?.name==='brake'||Math.random()<.19)){
+   tone({freq:1020+Math.random()*290,fall:740,volume:.014,length:.088,delay:.012,pan,wet:.55});
+  }
+ }
+ function steps(match){
+  if(!active())return;
+  let fastest;
+  for(const p of match.players){
+   const mask=(p.footPlants?.[0]?1:0)|(p.footPlants?.[1]?2:0);
+   const prior=plants.get(p)??mask;
+   plants.set(p,mask);
+   if((mask&~prior)&&p.z<.02&&p.moveSpeed>(fastest?.moveSpeed??.8))fastest=p;
+  }
+  if(fastest)footfall(fastest);
  }
  function victory(final,home){
   const notes=final?[392,523,659,784,1047]:[523,659,784];
@@ -3743,7 +3810,8 @@ function make(){
   for(const e of relevant.slice(-8)){
    if(e.type==='hit')hit(e);
    if(e.type==='bounce')tone({freq:103,fall:61,volume:Math.min(.084,e.speed*.012),length:.09});
-   if(e.type==='point'&&!set&&!final)applause(e.winner===m.homeTeam);
+   if(e.type==='land')footfall(m.players?.find(p=>p.id===e.player),true);
+   if(e.type==='point'&&!set&&!final)cheer(false,e.winner===m.homeTeam,true);
   }
   const win=final||set;
   if(win)victory(!!final,win.winner===m.homeTeam);
@@ -3752,7 +3820,7 @@ function make(){
   indoors=venue.startsWith('indoor');
   if(reflection)fade(reflection.gain,paused?0:root.YWVenues?.isLarge(venue)?.31:.23,.085);
  }
- return {setEnabled,get enabled(){return enabled;},play,scene,award:()=>{if(active())victory(true,true);}};
+ return {setEnabled,get enabled(){return enabled;},play,steps,scene,award:()=>{if(active())victory(true,true);}};
 }
 const api={make};
 root.YWSound=api;if(typeof module!=='undefined')module.exports=api;
@@ -3944,7 +4012,7 @@ $('closeAward').onclick=()=>awardDialog.close();
 function currentSave(){
  const lineups=Object.fromEntries(match.roster.teams.map(club=>[club.id,club.members.map(p=>p.id)]));
  return {version:5,season:season.save(),friendlyVenue,lastAwardYear,current:{match:match.snapshot(),fixture:activeFixture,
-  year:match.roster.year,seasonYear:season.year,lineups,venue:renderer.venue[0],serveMode,rate,autoLeague}};
+  year:match.roster.year,seasonYear:season.year,lineups,enrollments:match.roster.enrollments,venue:renderer.venue[0],serveMode,rate,autoLeague}};
 }
 function save(){
  try{localStorage.setItem(SAVE,JSON.stringify(currentSave()));status('比赛进度已保存');}
@@ -3953,7 +4021,8 @@ function save(){
 function readCurrent(c){
  const year=c.year??1;
  if(!Number.isInteger(year)||year<1||year>9999||c.lineups&&!P.validLineups(roster,c.lineups,year))throw Error('比赛阵容无效');
- const frozen=P.project(roster,c.lineups,year);
+ if(c.enrollments&&Object.values(c.enrollments).some(entry=>!Number.isInteger(entry)||entry<year-2||entry>year))throw Error('比赛年级无效');
+ const frozen=P.project(roster,c.lineups,year,c.enrollments||{});
  const restored=YW.Match.restore(frozen,c.match,{coaching:true});
  const point=restored.lastPoint,winner=restored.teams[point?.winner];
  if(restored.state==='finished'&&restored.result){
@@ -4246,7 +4315,9 @@ function frame(now){
   saveTimer+=dt;
   if(saveTimer>2){save();saveTimer=0;}
  }
- playNewEvents(match);renderer.draw(match,dt);updateSpeech();
+ playNewEvents(match);
+ if(!paused&&!simulationPending&&sound.enabled)sound.steps(match);
+ renderer.draw(match,dt);updateSpeech();
  if(awardDialog.open)ceremony.draw(dt);
  uiTimer+=dt;
  if(uiTimer>.08){updateUI();uiTimer=0;}
