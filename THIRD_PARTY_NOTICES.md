@@ -10,4 +10,9 @@ Terms: http://mocap.cs.cmu.edu/ — use within products is permitted; the motion
 
 Volleyball phase reference: FIVB Coaches Manual, Level II, skill sections. No manual photos or videos are included in this game. https://www.fivb.com/wp-content/uploads/2024/03/Coaches_Manual_Level_II_EN.pdf
 
-Characters, venues and team identities remain the user-supplied handoff assets. Ball artwork, shoes, hands, UI and audio are implemented in game code.
+Characters, venues and team identities remain the user-supplied handoff assets. Ball artwork, shoe graphics, hands, UI, ball impacts and crowd audio are implemented in game code.
+
+## Indoor court audio
+
+- tvilgiat, [Footsteps in Gym](https://freesound.org/people/tvilgiat/sounds/472673/), CC0 1.0. Edited into individual footsteps and landings.
+- Rinus_Marais, [Volleyball ambience](https://freesound.org/people/Rinus_Marais/sounds/655469/), CC0 1.0. Edited into isolated sneaker squeaks for braking.
