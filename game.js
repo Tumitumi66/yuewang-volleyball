@@ -1870,7 +1870,10 @@ root.YWCoach=api;if(typeof module!=='undefined')module.exports=api;
 ;
 (function(root){
 function schedule(teams){const ids=teams.map(t=>t.id),ring=ids.map((_,i)=>i),fixtures=[];for(let round=0;round<ids.length-1;round++){for(let k=0;k<ids.length/2;k++){const left=ring[k],right=ring[ids.length-1-k],a=Math.min(left,right),b=Math.max(left,right),home=k===0?(round%2?left:right):(k%2?left:right);fixtures.push({a:ids[a],b:ids[b],id:ids[a]+'-'+ids[b],round:round+1,homeTeam:home===a?0:1});}ring.splice(1,0,ring.pop());}return fixtures;}
-function resultValid(r){return r&&[0,1].includes(r.winner)&&Array.isArray(r.sets)&&r.sets.length===2&&r.sets.every(v=>Number.isInteger(v)&&v>=0&&v<=3)&&r.sets[r.winner]>r.sets[1-r.winner]&&Array.isArray(r.history)&&r.history.length===r.sets[0]+r.sets[1]&&r.history.every(s=>Array.isArray(s)&&s.length===2&&s.every(n=>Number.isInteger(n)&&n>=0&&n<10000)&&Math.abs(s[0]-s[1])>=2);}
+const SET_MARGIN=2;
+const setWon=(score,target)=>Math.max(...score)>=target&&Math.abs(score[0]-score[1])>=SET_MARGIN;
+const setScoreValid=(score,target)=>Math.max(...score)===Math.max(target,Math.min(...score)+SET_MARGIN);
+function resultValid(r){return r&&[0,1].includes(r.winner)&&Array.isArray(r.sets)&&r.sets.length===2&&r.sets.every(v=>Number.isInteger(v)&&v>=0&&v<=3)&&r.sets[r.winner]>r.sets[1-r.winner]&&Array.isArray(r.history)&&r.history.length===r.sets[0]+r.sets[1]&&r.history.every(s=>Array.isArray(s)&&s.length===2&&s.every(n=>Number.isInteger(n)&&n>=0&&n<10000)&&Math.abs(s[0]-s[1])>=SET_MARGIN);}
 const C=typeof module!=='undefined'?require('./coach.js'):root.YWCoach;
 const T=typeof module!=='undefined'?require('./tactics.js'):root.YWTactics;
 function coachedRosterValid(state,teams,players){
@@ -1910,7 +1913,7 @@ function snapshotValid(d,roster){const finite=n=>typeof n==='number'&&Number.isF
   d.players.every((p,index)=>p.team*3+p.role===index)&&(!d.plan||d.players.some(p=>p.id===d.plan.p));
 }
 function readResults(data,fixtures){if(!data||typeof data!=='object'||Array.isArray(data))throw Error('赛果格式无效');const clean={};for(const [key,r]of Object.entries(data)){if(!fixtures.some(f=>f.id===key)||!resultValid(r))throw Error('赛果内容无效：'+key);clean[key]=r;}return clean;}
-const api={schedule,resultValid,snapshotValid,readResults};root.YWLeague=api;if(typeof module!=='undefined')module.exports=api;
+const api={schedule,setWon,setScoreValid,resultValid,snapshotValid,readResults};root.YWLeague=api;if(typeof module!=='undefined')module.exports=api;
 })(typeof window==='undefined'?globalThis:window);
 
 ;
@@ -2220,7 +2223,7 @@ function fastResult(roster,fixture,seed){
  while(sets.every(x=>x<wins)){
   const goal=history.length===bestOf-1?15:25,score=[0,0];
   const chance=Math.max(.29,Math.min(.71,base+(next()-.5)*.16));
-  while(Math.max(...score)<goal||Math.abs(score[0]-score[1])<2)score[next()<chance?0:1]++;
+  while(!L.setWon(score,goal))score[next()<chance?0:1]++;
   sets[score[0]>score[1]?0:1]++;
   history.push(score);
  }
@@ -2233,7 +2236,7 @@ function regulationResult(result,bestOf){
  const tally=[0,0];
  for(const [i,score] of result.history.entries()){
   const goal=i===bestOf-1?15:25;
-  if(tally.includes(wins)||Math.max(...score)!==Math.max(goal,Math.min(...score)+2))return false;
+  if(tally.includes(wins)||!L.setScoreValid(score,goal))return false;
   tally[score[0]>score[1]?0:1]++;
  }
  return tally.every((wins,i)=>wins===result.sets[i]);
@@ -2661,7 +2664,7 @@ function mount(controller){
  function resultText(id){const r=season().results[id];return r?r.sets.join(' : '):null;}
  function table(){
   const m=season(),wrap=node('div','standings-page'),rank=node('section','season-panel'),fixtures=node('section','season-panel');
-  rank.append(detailsHeader('小组积分榜','三局两胜，前两局 25 分，决胜局 15 分。各组前四晋级。'));
+  rank.append(detailsHeader('小组积分榜','三局两胜，前两局目标 25 分，决胜局目标 15 分。至少领先 2 分才能赢局。各组前四晋级。'));
   const tabs=node('div','league-actions group-tabs');
   for(const id of ['A','B']){
    const tab=button(id+' 组',()=>{group=id;render();},group===id?'selected':'');
@@ -2909,6 +2912,8 @@ const E=typeof module!=='undefined'?require('./arena-effects.js'):root.YWArena;
 const T=typeof module!=='undefined'?require('./tactics.js'):root.YWTactics;
 const C=typeof module!=='undefined'?require('./coach.js'):root.YWCoach;
 const S=typeof module!=='undefined'?require('./match-stats.js'):root.YWMatchStats;
+const L=typeof module!=='undefined'?require('./league.js'):root.YWLeague;
+const {setWon}=L;
 const G=9.81,DT=1/60,clamp=A.clamp;
 const PLATFORM=new Set(A.PLATFORM),SETS=new Set(T.SETS),ATTACKS=new Set(T.ATTACKS);
 const NET_MARGIN=.48,BLOCK_MARGIN=.16;
@@ -2937,7 +2942,6 @@ function skillsFor(id,role,profile){
 const speedFor=(speed,profile)=>profile?5.02+.035*(profile.agility-55):speed;
 
 class RNG{constructor(seed){this.s=seed>>>0;}next(){this.s=(1664525*this.s+1013904223)>>>0;return this.s/4294967296;}range(a,b){return a+(b-a)*this.next();}}
-function setWon(s,target){return Math.max(...s)>=target&&Math.abs(s[0]-s[1])>=2;}
 class Match{
  constructor(roster,ids,seed=42,quick=true,options={}){this.homeTeam=options.homeTeam===1?1:0;this.tactics=T.normalize(options.tactics);this.pendingTactics=null;this.decisions=[null,null];
  this.coaching=options.coaching===true;this.coachExits=[];this.scoreTrend=[];this.timeout=null;this.defensiveChase=null;this.lastSetWin=null;this.stats=S.create();
@@ -3022,6 +3026,13 @@ class Match{
  }
  side(team){return (team===0?-1:1)*(this.sideFlip?-1:1);}
  setTarget(setIndex=this.history.length){return this.quick?7:setIndex===this.bestOf-1?15:25;}
+ pointThreat(){
+  if(this.state==='interval'||this.state==='finished')return null;
+  const team=this.score[0]>this.score[1]?0:1;
+  const next=[...this.score];next[team]++;
+  if(!setWon(next,this.setTarget()))return null;
+  return {team,matchPoint:this.sets[team]===(this.bestOf>>1)};
+ }
  serverPlayer(){return this.players[this.server*3+this.servers[this.server]];}
  setTactics(modes){
   const choices=T.normalize(modes);
@@ -3076,7 +3087,7 @@ class Match{
   return gap(b)-gap(a);});this.rallyService={team:p.team,kind:this.serveStyle,player:p.id,received:false};this.serveStats[this.serveStyle]??={attempts:0,aces:0,errors:0};this.serveStats[this.serveStyle].attempts++;this.launch(p,this.serveStyle,candidates[0],profile.duration);}
 
  snapshot(){const {roster,teams,players,plan,rng,...state}=this;return {schema:2,teams:teams.map(t=>t.id),state,players,rng:rng.s,plan:plan?{...plan,p:plan.p.id}:null};}
- static restore(roster,data,options={}){const validator=typeof module!=='undefined'?require('./league.js'):root.YWLeague;if(!validator.snapshotValid(data,roster))throw Error('存档版本或球队无效');const m=new Match(roster,data.teams,data.state.seed,data.state.quick,{homeTeam:data.state.homeTeam,coaching:options.coaching??data.state.coaching});const sidelineKeys=['bench','coaches','coachExits','scoreTrend'];
+ static restore(roster,data,options={}){if(!L.snapshotValid(data,roster))throw Error('存档版本或球队无效');const m=new Match(roster,data.teams,data.state.seed,data.state.quick,{homeTeam:data.state.homeTeam,coaching:options.coaching??data.state.coaching});const sidelineKeys=['bench','coaches','coachExits','scoreTrend'];
  for(const key of [...Object.keys(m),'lastPlayer','looseBall','lastPoint','eventSerial','winTime']){
   if(['roster','teams','players','plan','rng'].includes(key)||!Object.hasOwn(data.state,key))continue;
   if(sidelineKeys.includes(key)&&data.state.coaching!==true)continue;
@@ -4094,7 +4105,7 @@ root.YWQuickSim=api;if(typeof module!=='undefined')module.exports=api;
 const $=id=>document.getElementById(id),P=YWProfiles,roster=P.expand(ROSTER);
 const SAVE='yuewang-session-v5',LEGACY_SAVES=['yuewang-session-v4','yuewang-session-v3','yuewang-session-v2'];
 let season=new YWSeason.Season(roster),friendlyVenue=null,lastAwardYear=0;
-let seed=20261122,match=new YW.Match(season.roster,['chn_01','fra_04'],seed,true,{coaching:true}),paused=false,rate=1,activeFixture=null,lastEventId=0,serveMode='auto',autoLeague=false;
+let seed=20261122,match=new YW.Match(season.roster,['chn_01','fra_04'],seed,false,{coaching:true,bestOf:3}),paused=false,rate=1,activeFixture=null,lastEventId=0,serveMode='auto',autoLeague=false;
 let hiddenSince=null,catchUp=0;
 let simulationPending=false;
 const renderer=new Renderer($('court'),roster),sound=YWSound.make();
@@ -4295,7 +4306,10 @@ function playNewEvents(m){
 }
 function updateUI(){const m=match;updateFitness();updateMatchData();updateCrowd();
  $('gameMonth').textContent='第 '+season.year+' 赛季 · '+season.month+' 月';['A','B'].forEach((s,slot)=>{const i=teamOnSide(m,slot);updateCrest(s,m.teams[i]);$('team'+s).textContent=m.teams[i].name;$('country'+s).textContent=(i===m.homeTeam?'主场 · ':'客场 · ')+m.teams[i].region;$('score'+s).textContent=m.score[i];$('sets'+s).textContent='已赢 '+m.sets[i]+' 局';$('serve'+s).style.visibility=m.server===i?'visible':'hidden';});
- const f=season.fixture(activeFixture),betweenSets=['interval','finished'].includes(m.state);$('matchtitle').textContent=(f?'第 '+season.year+' 赛季 · '+YWSeason.monthOf(f)+' 月 · '+(f.label||f.group+' 组 · 第 '+f.round+' 轮'):'邀请赛')+' · '+(m.bestOf===3?'三局两胜':'五局三胜')+(m.quick?' · 每局 7 分':' · 本局 '+m.setTarget(m.history.length-Number(betweenSets))+' 分')+' · '+m.teams[m.homeTeam].name+'主场';$('setLabel').textContent='第 '+(m.history.length+Number(!betweenSets))+' 局';const t=Math.floor(m.time);$('timer').textContent=(t>=3600?Math.floor(t/3600)+':':'')+String(Math.floor(t/60)%60).padStart(2,'0')+':'+String(t%60).padStart(2,'0');$('speed').textContent=m.lastHit?m.lastHit.speed.toFixed(2):'—';$('height').textContent=m.lastHit?m.lastHit.height.toFixed(2):'—';$('rallyLabel').textContent='回合 '+m.rally+' · '+m.rallyContacts+' 次触球';$('actionLabel').textContent=m.message;$('modeLabel').textContent='ACE '+m.aces[teamOnSide(m,0)]+' : '+m.aces[teamOnSide(m,1)]+' · '+m.teams[m.homeTeam].name+'主场';$('notice').classList.toggle('inactive',m.state==='rally');$('notice').classList.toggle('winner',m.state==='finished');$('notice').textContent=m.timeout?m.message+' · '+Math.max(1,Math.ceil(m.wait))+' 秒':m.state==='prepare'?'准备发球 · '+Math.max(1,Math.ceil(m.wait)):m.message;
+ const f=season.fixture(activeFixture),betweenSets=['interval','finished'].includes(m.state),threat=m.pointThreat();
+ $('matchtitle').textContent=(f?'第 '+season.year+' 赛季 · '+YWSeason.monthOf(f)+' 月 · '+(f.label||f.group+' 组 · 第 '+f.round+' 轮'):'邀请赛')+' · '+(m.bestOf===3?'三局两胜':'五局三胜')+(m.quick?' · 目标 7 分':' · 目标 '+m.setTarget(m.history.length-Number(betweenSets))+' 分')+' · '+m.teams[m.homeTeam].name+'主场';$('setLabel').textContent='第 '+(m.history.length+Number(!betweenSets))+' 局'+
+  (threat?' · '+m.teams[threat.team].name+(threat.matchPoint?'赛点':'局点'):'');
+ const t=Math.floor(m.time);$('timer').textContent=(t>=3600?Math.floor(t/3600)+':':'')+String(Math.floor(t/60)%60).padStart(2,'0')+':'+String(t%60).padStart(2,'0');$('speed').textContent=m.lastHit?m.lastHit.speed.toFixed(2):'—';$('height').textContent=m.lastHit?m.lastHit.height.toFixed(2):'—';$('rallyLabel').textContent='回合 '+m.rally+' · '+m.rallyContacts+' 次触球';$('actionLabel').textContent=m.message;$('modeLabel').textContent='ACE '+m.aces[teamOnSide(m,0)]+' : '+m.aces[teamOnSide(m,1)]+' · '+m.teams[m.homeTeam].name+'主场';$('notice').classList.toggle('inactive',m.state==='rally');$('notice').classList.toggle('winner',m.state==='finished');$('notice').textContent=m.timeout?m.message+' · '+Math.max(1,Math.ceil(m.wait))+' 秒':m.state==='prepare'?'准备发球 · '+Math.max(1,Math.ceil(m.wait)):m.message;
  if(simulationPending){
   $('notice').classList.remove('inactive');$('notice').textContent='正在快速结算…';
  }
