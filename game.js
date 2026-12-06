@@ -1636,8 +1636,12 @@ function choose(match,team,count,landing){
  }
  if(count===1){
   const good=match.lastHit?.kind==='receive'||match.lastHit?.kind==='overheadDig';
-  if(good&&mode==='placement'&&Math.abs(landing.x)<3.2&&!scan.blocked&&scan.deep>=2)
+  const openTip=match.roster?.profiled&&match.players.filter(p=>p.team!==team)
+   .every(p=>Math.hypot(Math.abs(p.x)-2.65,p.y-landing.y*.65)>1.55);
+  if(good&&(mode==='placement'||openTip)&&Math.abs(landing.x)<3.2&&!scan.blocked&&scan.deep>=(openTip?1:2))
    return {actions:['dump','backSet','set','dive'],reason:'二传靠网且对方前排离位，尝试轻拨过网'};
+  if(match.roster?.profiled&&good&&Math.abs(landing.x)>3.65&&mode==='power'&&scan.deep<2)
+   return {actions:['backAttack','set','jumpSet','dive'],reason:'二传在三米线后有起跳空间，可以直接打第二球'};
   if(good&&(mode==='fast'||mode==='adaptive'&&!scan.blocked&&Math.abs(landing.y)<1.3))
    return {actions:['quickSet','set','jumpSet','dive'],reason:mode==='fast'?'一传到位，优先缩短二传节奏':'一传到位，对方拦网未合拢，优先组织快球'};
   if(good&&(mode==='placement'||mode==='adaptive'&&scan.blocked&&scan.deep>=2))
@@ -1691,7 +1695,7 @@ function member(team,id){
  return slot<0?reserves(team).find(p=>p.id===id):{id,artId:id,number:'0'+(slot+1)};
 }
 function unit(mode='adaptive'){
- return {mode,order:'base',message:'',at:0,until:0,nextReview:0,nextSub:1,changes:0};
+ return {mode,order:'base',message:'',at:0,until:0,nextReview:0,nextSub:1,changes:0,timeouts:2,lastTimeout:-10};
 }
 function bench(match,team){
  return reserves(match.teams[team]).map(({id})=>({id,stamina:100}));
@@ -1749,12 +1753,26 @@ function review(match,team,deadBall=false){
  if(message)speak(match,team,message);
 }
 
+function chooseTimeout(match){
+ let choice=null;
+ for(const [team,coach] of match.coaches.entries()){
+  if(!coach.timeouts||match.rally-coach.lastTimeout<5)continue;
+  if(match.scoreTrend.length<3||match.scoreTrend.slice(-3).some(winner=>winner===team))continue;
+  const deficit=match.score[1-team]-match.score[team];
+  const average=match.players.filter(p=>p.team===team).reduce((sum,p)=>sum+energy(p),0)/3;
+  if(deficit<2&&average>=68)continue;
+  const score=deficit+Math.max(0,78-average)*.12;
+  if(!choice||score>choice.score)choice={team,score};
+ }
+ return choice?.team;
+}
+
 function chooseReplacement(match,team){
  const coach=match.coaches[team];
  if(match.rally<coach.nextSub||match.state!=='prepare'||match.servePhase)return null;
  const tactics=effective(match,team);
  const behind=match.score[team]<match.score[1-team];
- const candidates=match.players.filter(p=>p.team===team&&p.z<.025&&p.jv<=0&&energy(p)<=(behind?61:54));
+ const candidates=match.players.filter(p=>p.team===team&&p.z<.025&&p.jv<=0);
  let best=null;
  for(const outgoing of candidates){
   const role=['power','technique','defense'][outgoing.role];
@@ -1765,8 +1783,12 @@ function chooseReplacement(match,team){
   }
   for(const [slot,p] of match.bench[team].entries()){
    const gap=energy(p)-energy(outgoing);
-   if(gap<24||p.leftAt!==undefined&&match.rally-p.leftAt<4)continue;
-   const gain=gap+fit(p)-fit(outgoing);
+   if(p.leftAt!==undefined&&match.rally-p.leftAt<4)continue;
+   const tacticalGain=fit(p)-fit(outgoing);
+   const stamina=energy(outgoing);
+   const recoveryGain=gap*(stamina<62?.95:.46);
+   const gain=recoveryGain+tacticalGain+(stamina<60?5:0);
+   if(gap< -7||gain<(behind?10:15))continue;
    if(!best||gain>best.gain)best={outgoing,p,slot,gain};
   }
  }
@@ -1775,15 +1797,20 @@ function chooseReplacement(match,team){
 
 function tick(match,dt){
  const live=match.state==='rally',rest=match.state==='interval';
+ if(match.timeout)for(const p of match.players)drain(p,-.64*dt);
  for(const p of match.players){
   const speed=p.moveSpeed||0;
   const cost=live?(speed>.55?.11+speed*speed*.058: 0):
    match.state==='prepare'&&speed>1.5?speed*.14:0;
   drain(p,cost*dt/(p.skills?.endurance||1));
  }
- for(const group of match.bench)for(const p of group)drain(p,-(rest?5.4:1.95)*dt);
+ const benchRate=rest||match.timeout?.team!==undefined?.85:.58;
+ for(const group of match.bench)for(const p of group){
+  const recovery=benchRate*(.46+.54*(1-energy(p)/100));
+  drain(p,-recovery*dt);
+ }
 }
-const api={reserves,member,unit,bench,station,energy,pace,drain,effective,speak,review,chooseReplacement,tick};
+const api={reserves,member,unit,bench,station,energy,pace,drain,effective,speak,review,chooseTimeout,chooseReplacement,tick};
 root.YWCoach=api;if(typeof module!=='undefined')module.exports=api;
 })(typeof window==='undefined'?globalThis:window);
 
@@ -1817,6 +1844,9 @@ function coachedRosterValid(state,teams,players){
 }
 function snapshotValid(d,roster){const finite=n=>typeof n==='number'&&Number.isFinite(n);if(d?.schema!==2||!Array.isArray(d.teams)||d.teams.length!==2||d.teams[0]===d.teams[1]||!d.teams.every(id=>roster.teams.some(t=>t.id===id)))return false;const s=d.state;if(!s||!['prepare','rally','point','interval','finished'].includes(s.state)||!finite(s.simTime)||!finite(s.seed)||!finite(d.rng)||!Array.isArray(d.players)||d.players.length!==6||!s.ball||!['x','y','z','vx','vy','vz'].every(k=>finite(s.ball[k])))return false;if(![s.score,s.sets,s.servers].every(a=>Array.isArray(a)&&a.length===2&&a.every(n=>Number.isInteger(n)&&n>=0&&n<10000)))return false;if(!['quick','started','sideFlip'].every(k=>typeof s[k]==='boolean')||![0,1].includes(s.server)||![0,1].includes(s.homeTeam)||!Array.isArray(s.events)||s.events.length>500||!Array.isArray(s.history)||!finite(s.wait)||!finite(s.time))return false;if(s.bestOf!==undefined&&(![3,5].includes(s.bestOf)||s.quick&&s.bestOf!==3))return false;if(s.state==='finished'&&!resultValid(s.result))return false;const ballValid=b=>b&&['x','y','z','vx','vy','vz'].every(k=>finite(b[k])&&Math.abs(b[k])<1000);if(s.looseBall&&!ballValid(s.looseBall))return false;if(d.plan&&(!['x','y','z','t','age','react'].every(k=>finite(d.plan[k]))||typeof d.plan.kind!=='string'))return false;const teams=d.teams.map(id=>roster.teams.find(t=>t.id===id));
  if(s.coaching&&!coachedRosterValid(s,teams,d.players))return false;
+ if(s.timeout&&(!s.coaching||s.state!=='point'||![0,1].includes(s.timeout.team)||s.wait<0||s.wait>8))return false;
+ if(Array.isArray(s.coaches)&&s.coaches.some(c=>c.timeouts!==undefined&&(!Number.isInteger(c.timeouts)||c.timeouts<0||c.timeouts>2||!finite(c.lastTimeout))))return false;
+ if(s.defensiveChase&&(!finite(s.defensiveChase.x)||!finite(s.defensiveChase.y)||!d.players.some(p=>p.id===s.defensiveChase.player)))return false;
  if(new Set(d.players.map(p=>p.id)).size!==6)return false;
  return d.players.every(p=>[0,1].includes(p.team)&&[0,1,2].includes(p.role)&&
   (s.coaching||teams[p.team].playerIds[p.role]===p.id)&&
@@ -2281,6 +2311,8 @@ class Season{
   // Rotate first choice so the same school never gets priority every year.
   for(let i=0;i<teams.length;i++){
    const team=teams[(i+year-2)%teams.length],graduates=[],recruits=[],missed=[];
+   const grades=[0,0,0];
+   for(const player of team.members)if(player.grade<3)grades[player.grade]++;
    lineups[team.id]=team.members.map((player,slot)=>{
     if(player.grade<3){
      if(Object.hasOwn(this.enrollments,player.id))enrollments[player.id]=this.enrollments[player.id];
@@ -2290,16 +2322,21 @@ class Season{
     const role=['power','technique','defense'][slot%3],focus=P.STYLES[team.style].lead||role;
     const score=p=>p[focus]*.49+p[role]*.28+p.endurance*.14+p.agility*.09;
     // Reserve the first vacancy for a freshman. Older candidates must fit the role and accept.
-    const targetGrade=recruits.length?2+P.hash(team.id+year+slot)%2:1;
-    let best=-1,bestScore=-Infinity;
+    const olderGrade=grades[1]===grades[2]?2+P.hash(team.id+year+slot)%2:grades[1]<grades[2]?2:3;
+    const targetGrade=recruits.length&&P.hash(team.id+slot+year+'intake')%5!==0?olderGrade:1;
+    let best=-1,bestScore=-Infinity,recruitGrade=1;
     if(targetGrade>1){
+     const threshold=targetGrade===2?77:79;
+     const interest=targetGrade===2?28:17;
      for(const [j,candidate] of pool.entries()){
+      if(P.hash(candidate.id+team.id+'interest')%100>=interest)continue;
       const fit=score(P.ability(candidate.id,year-targetGrade+1,year));
-      if(fit>=78&&fit>bestScore){best=j;bestScore=fit;}
+      if(fit>=threshold&&fit>bestScore){best=j;bestScore=fit;}
      }
-     if(best>=0&&P.hash(pool[best].id+team.id)%100<(targetGrade===2?55:35)){
+     if(best>=0){
+      recruitGrade=targetGrade;
       enrollments[pool[best].id]=year-targetGrade+1;
-     }else{missed.push(targetGrade);best=-1;}
+     }else missed.push(targetGrade);
     }
     if(best<0){
      best=0;
@@ -2307,6 +2344,7 @@ class Season{
     }
     const [{id}]=pool.splice(best,1);
     recruits.push(id);
+    grades[recruitGrade-1]++;
     return id;
    });
    if(graduates.length)intake.push({team:team.id,graduates,recruits,missed,
@@ -2749,10 +2787,10 @@ function record(stats,type,event){
  }else if(type==='point'&&[0,1].includes(event.winner)){
   const last=stats.last,winner=event.winner;
   const owned=last?.team===winner;
-  const ace=event.ace&&owned&&B.SERVES[last.kind];
+  const acePlayer=event.ace?(event.acePlayer||(owned&&B.SERVES[last.kind]?last.player:null)):null;
   const attack=owned&&T.ATTACKS.includes(last.kind)&&event.reason==='球落界内';
-  add(stats,winner,ace||attack?last.player:null,'points');
-  if(ace)add(stats,winner,last.player,'aces');
+  add(stats,winner,acePlayer||(attack?last.player:null),'points');
+  if(event.ace)add(stats,winner,acePlayer,'aces');
   if(attack)add(stats,winner,last.player,'kills');
   stats.last=null;
  }
@@ -2821,7 +2859,7 @@ class RNG{constructor(seed){this.s=seed>>>0;}next(){this.s=(1664525*this.s+10139
 function setWon(s,target){return Math.max(...s)>=target&&Math.abs(s[0]-s[1])>=2;}
 class Match{
  constructor(roster,ids,seed=42,quick=true,options={}){this.homeTeam=options.homeTeam===1?1:0;this.tactics=T.normalize(options.tactics);this.pendingTactics=null;this.decisions=[null,null];
- this.coaching=options.coaching===true;this.coachExits=[];this.scoreTrend=[];this.lastSetWin=null;this.stats=S.create();
+ this.coaching=options.coaching===true;this.coachExits=[];this.scoreTrend=[];this.timeout=null;this.defensiveChase=null;this.lastSetWin=null;this.stats=S.create();
  this.roster=roster;this.teams=ids.map(id=>roster.teams.find(t=>t.id===id));this.rng=new RNG(seed);this.seed=seed;this.quick=quick;this.bestOf=quick||options.bestOf===3?3:5;this.score=[0,0];this.sets=[0,0];this.history=[];this.servers=[0,0];this.served=[false,false];this.server=this.rng.next()<.5?0:1;this.firstServer=this.server;this.sideFlip=false;this.deciderSwapped=false;this.time=0;this.simTime=0;this.started=false;this.state='prepare';this.wait=3;this.lastHit=null;this.serveMode=B.SERVES[options.serveMode]?options.serveMode:'auto';this.aces=[0,0];this.serveStats={};this.rallyService=null;this.events=[];this.rally=1;this.rallyContacts=0;this.touch=0;this.possession=-1;this.hitCount=0;this.result=null;this.players=this.teams.flatMap((t,team)=>t.playerIds.map((id,role)=>({id,team,role,x:this.side(team)*[1.8,4.3,7][role],y:[-2.3,2.3,0][role],z:0,jv:0,vx:0,vy:0,moveSpeed:0,stride:role,trackDisplacement:true,action:'ready',motion:{name:'ready',age:0},skills:skillsFor(id,role,roster.players[id]?.profile),speed:speedFor(5.4+this.rng.next()*.8,roster.players[id]?.profile)})));this.players.forEach(p=>S.enter(this.stats,p.id));
  this.bench=[0,1].map(team=>C.bench(this,team));
  this.coaches=this.teams.map(team=>C.unit(team.playbook));
@@ -2840,8 +2878,9 @@ class Match{
   const coverDepth=live?clamp(depth+1.65,4.7,7.5):setup?5.8:6.45;
   let best=null;
   for(const lane of live?[otherLane,-otherLane]:[otherLane]){
-   const near={x:side*nearDepth,y:clamp(plan.y+lane*1.8,-3.7,3.7)};
-   const far={x:side*coverDepth,y:clamp(plan.y*(live?.46:1)-lane*2.05,-3.9,3.9)};
+   const attacking=live&&SETS.has(plan.kind);
+   const near={x:side*(attacking?2.25:nearDepth),y:clamp(plan.y+lane*1.8,-3.7,3.7)};
+   const far={x:side*(attacking?4.25:coverDepth),y:clamp(plan.y*(live?.46:1)-lane*2.05,-3.9,3.9)};
    for(const [i,first] of mates.entries()){
     const second=mates[1-i];
     const prior=plan.support?.[first.id],switchCost=prior&&Math.abs(prior.x)>4?.16:0;
@@ -2911,7 +2950,7 @@ class Match{
   if(this.coaching&&!initial){this.servePhase=null;this.replaceTiredPlayers();}
   for(const p of this.players){p.tx=this.side(p.team)*[1.8,4.3,7][p.role];p.ty=[-2.3,2.3,0][p.role];p.contact=null;}let p=this.serverPlayer();p.tx=this.side(this.server)*10.35;p.ty=0;if(initial){p.x=p.tx;p.y=0;}
  this.serveStyle=this.serveMode!=='auto'?this.serveMode:Object.keys(B.SERVES)[Math.floor(this.rng.next()*5)];if(this.serveMode==='auto'&&this.coachOrder(this.server)==='seam')this.serveStyle='jumpFloat';
- this.rallyService=null;this.servePhase=null;this.ball={x:p.x,y:p.y,z:1.1,vx:0,vy:0,vz:0};this.lastHit=null;this.plan=null;this.rallyContacts=0;this.touch=0;this.possession=-1;const travel=Math.max(...this.players.map(q=>Math.hypot(q.x-q.tx,q.y-q.ty)/q.speed));this.wait=Math.max(initial?3:1.8,travel+1.8+(this.coachExits.length?.75:0));}
+ this.rallyService=null;this.defensiveChase=null;this.servePhase=null;this.ball={x:p.x,y:p.y,z:1.1,vx:0,vy:0,vz:0};this.lastHit=null;this.plan=null;this.rallyContacts=0;this.touch=0;this.possession=-1;const travel=Math.max(...this.players.map(q=>Math.hypot(q.x-q.tx,q.y-q.ty)/q.speed));this.wait=Math.max(initial?3:1.8,travel+1.8+(this.coachExits.length?.75:0));}
  emit(type,data={}){if(type==='hit'||type==='point'||type==='substitution')S.record(this.stats,type,data);this.eventSerial=(this.eventSerial||0)+1;this.events.push({id:this.eventSerial,type,time:this.time,...data});if(this.events.length>500)this.events.shift();}
  action(p,name,age=0){if(p.motion?.name!==name){A.start(p,name,age);this.emit('motion',{player:p.id,name});}}
  jump(p,speed){if(p.z>.001||p.jv>0)return;p.jv=speed;p.jumpInfo={name:p.motion.name,speed,age:p.motion.age};p.vx=p.motion.name==='block'?0:clamp(p.vx,-.7,.7);p.vy=p.motion.name==='block'?0:clamp(p.vy,-.5,.5);p.footPlants=[null,null];p.takeoff={x:p.x,y:p.y};if(this.coaching)C.drain(p,2.1+(p.motion.name==='block'?.45:0));this.emit('jump',{player:p.id,name:p.motion.name});}
@@ -2922,9 +2961,12 @@ class Match{
  stepLoose(dt){if(E.looseStep(this.looseBall,dt))this.emit('bounce',{speed:Math.abs(this.looseBall.vz),position:{x:this.looseBall.x,y:this.looseBall.y}});}
  move(p,x,y,dt,speed=p.speed){if(p.z>0||p.jv>0){p.x+=p.vx*dt;p.y+=p.vy*dt;p.moveSpeed=Math.hypot(p.vx,p.vy);return;}if(p.motion.name==='land'&&p.motion.age<.18){p.vx*=Math.exp(-dt*20);p.vy*=Math.exp(-dt*20);p.x+=p.vx*dt;p.y+=p.vy*dt;p.moveSpeed=Math.hypot(p.vx,p.vy);return;}const dx=x-p.x,dy=y-p.y,d=Math.hypot(dx,dy),v=Math.min(speed,Math.sqrt(2*24*d));let tx=d>.01?dx/d*v:0,ty=d>.01?dy/d*v:0;const accel=24*dt;for(const [key,target]of [['vx',tx],['vy',ty]])p[key]+=clamp(target-p[key],-accel,accel);if(p.z>0){p.vx*=Math.exp(-dt*6);p.vy*=Math.exp(-dt*6);}p.x+=p.vx*dt;p.y+=p.vy*dt;p.moveSpeed=Math.hypot(p.vx,p.vy);if(p.z===0&&A.ACTIONS[p.motion.name]?.loop&&p.moveSpeed>1.7&&(d<.5||(dx*p.vx+dy*p.vy)<-.7))this.action(p,'brake');}
  locomotion(p){const def=A.ACTIONS[p.motion.name];if((!def.loop&&p.motion.age<def.duration)||p.z>0)return;if(p.motion.name==='brake'&&p.motion.age<A.ACTIONS.brake.duration)return;let name=p.moveSpeed>.35?(Math.abs(p.vy)>Math.abs(p.vx)*1.5?'shuffle':p.moveSpeed>2.2?'run':p.vx*(-this.side(p.team))<-.4?'backpedal':'run'):'ready';if(name==='run')p.runFacing=Math.abs(p.vx)>.2?Math.sign(p.vx):-this.side(p.team);this.action(p,name);}
- launch(p,kind,target,duration){let b=this.ball,profile=B.SERVES[kind],error=(T.isPower(kind)||kind==='jumpServe')?.42:kind==='tip'?.18:['serve','jumpFloat'].includes(kind)?.3:.14;error=(profile?.aimError||error)*(1.1-(p.skills?.control||.85)*.25)*(1+(100-C.energy(p))*.004)*(this.roster.profiled?1.31-(p.skills.control-.75)*1.27:1);
+ launch(p,kind,target,duration,poorReception=false){let b=this.ball,profile=B.SERVES[kind],error=(T.isPower(kind)||kind==='jumpServe')?.42:kind==='tip'?.18:['serve','jumpFloat'].includes(kind)?.3:.14;error=(profile?.aimError||error)*(1.1-(p.skills?.control||.85)*.25)*(1+(100-C.energy(p))*.004)*(this.roster.profiled?1.31-(p.skills.control-.75)*1.27:1);
  if(this.coaching)C.drain(p,T.isPower(kind)?1.95:kind==='dive'||kind==='oneArmSave'?1.7:.8);
- target={...target,x:target.x+this.rng.range(-error,error),y:target.y+this.rng.range(-error,error)};b.aero=profile?{spin:profile.spin,flutter:profile.flutter,phase:this.rng.range(0,Math.PI*2)}:{spin:T.isPower(kind)?1.4:kind==='rollShot'?.8:0,flutter:0,phase:0};b.flightTime=0;Object.assign(b,B.aim(b,target,duration,b.aero));if(this.rallyService&&p.team!==this.rallyService.team)this.rallyService.received=true;
+ target={...target,x:target.x+this.rng.range(-error,error),y:target.y+this.rng.range(-error,error)};b.aero=profile?{spin:profile.spin,flutter:profile.flutter,phase:this.rng.range(0,Math.PI*2)}:{spin:T.isPower(kind)?1.4:kind==='rollShot'?.8:0,flutter:0,phase:0};b.flightTime=0;Object.assign(b,B.aim(b,target,duration,b.aero));if(this.rallyService&&p.team!==this.rallyService.team){
+  if(poorReception)this.rallyService.scrambled=true;
+  else this.rallyService.received=true;
+ }
  p.contact=A.contactLocal(p,b,attackFace(this.side(p.team),kind));p.contactTime=this.simTime;const s=A.skeleton({...p,netLimit:netReach(p,kind)},p.contact),arm=s.arms[A.contactArm(kind)],hand=arm.hand;this.lastHit={at:this.simTime,speed:Math.hypot(b.vx,b.vy,b.vz)*3.6,height:b.z,kind,player:p.id,team:p.team,position:{x:b.x,y:b.y,z:b.z},contactError:PLATFORM.has(kind)?A.segmentDistance(p.contact,arm.elbow,hand):Math.hypot(hand.x-p.contact.x,hand.y-p.contact.y)};this.hitCount++;this.rallyContacts++;this.emit('hit',this.lastHit);this.plan=null;
  this.planNext();}
  prepareServe(dt){const p=this.serverPlayer(),def=A.ACTIONS[this.serveStyle],face=-this.side(this.server);this.players.filter(q=>q!==p).forEach(q=>{this.move(q,q.tx,q.ty,dt);this.locomotion(q);});
@@ -2943,7 +2985,7 @@ class Match{
    const distances=opponents.map(q=>Math.hypot(t.x-q.x,t.y-q.y)/C.pace(q)).sort((a,b)=>a-b);
    return distances[0]+(seam?Math.max(0,1.3-Math.abs(distances[1]-distances[0])):0);
   };
-  return gap(b)-gap(a);});this.rallyService={team:p.team,kind:this.serveStyle,received:false};this.serveStats[this.serveStyle]??={attempts:0,aces:0,errors:0};this.serveStats[this.serveStyle].attempts++;this.launch(p,this.serveStyle,candidates[0],profile.duration);}
+  return gap(b)-gap(a);});this.rallyService={team:p.team,kind:this.serveStyle,player:p.id,received:false};this.serveStats[this.serveStyle]??={attempts:0,aces:0,errors:0};this.serveStats[this.serveStyle].attempts++;this.launch(p,this.serveStyle,candidates[0],profile.duration);}
 
  snapshot(){const {roster,teams,players,plan,rng,...state}=this;return {schema:2,teams:teams.map(t=>t.id),state,players,rng:rng.s,plan:plan?{...plan,p:plan.p.id}:null};}
  static restore(roster,data,options={}){const validator=typeof module!=='undefined'?require('./league.js'):root.YWLeague;if(!validator.snapshotValid(data,roster))throw Error('存档版本或球队无效');const m=new Match(roster,data.teams,data.state.seed,data.state.quick,{homeTeam:data.state.homeTeam,coaching:options.coaching??data.state.coaching});const sidelineKeys=['bench','coaches','coachExits','scoreTrend'];
@@ -2954,6 +2996,7 @@ class Match{
  }
  m.stats=S.restore(data.state.stats,data.state.events,m.teams.flatMap(t=>t.playerIds));
  if(options.coaching!==undefined)m.coaching=options.coaching;
+ m.coaches=m.coaches.map(coach=>({...C.unit(),...coach}));
  m.tactics=T.normalize(m.tactics);m.pendingTactics=Array.isArray(m.pendingTactics)?T.normalize(m.pendingTactics):null;
  if(!Array.isArray(m.decisions)||m.decisions.length!==2)m.decisions=[null,null];
  m.players=data.players;m.rng=new RNG(data.rng);m.plan=data.plan?{...data.plan,p:m.players.find(p=>p.id===data.plan.p)}:null;if(m.looseBall&&m.state!=='prepare')m.looseBall=m.ball;return m;}
@@ -2973,7 +3016,8 @@ class Match{
   if(Math.abs(dest.x-expectedX)>.15||kind==='backAttack'&&Math.abs(stance.x)<3.48||kind==='backSet'&&Math.abs(stance.x)<1.4)return null;
   const defending=T.PASSES.includes(kind)&&team!==this.possession;
   const fastRead=defending?this.rallyFatigue()+clamp(((this.lastHit?.speed||0)-56)/480,0,.068):0;
-  const candidates=this.players.filter(p=>p.team===team&&p.id!==this.lastPlayer).map(p=>{
+  const setterAttack=this.roster.profiled&&this.possession===team&&this.touch===1&&['dump','backAttack'].includes(kind);
+  const candidates=this.players.filter(p=>p.team===team&&p.id!==this.lastPlayer&&(!setterAttack||p.role===1)).map(p=>{
    const running=this.reachTime(p,stance),time=running+(def.jumpLead||0);
    const reaction=(p.skills?.reaction??.12)+(100-C.energy(p))*.0011;
    const abilityBias=defending&&p.skills.defense?(76-p.skills.defense)*.007:0;
@@ -2988,6 +3032,7 @@ class Match{
  }
  planNext(){
   this.plan=null;
+  this.defensiveChase=null;
   const landing=this.predict(.105);
   if(!landing)return;
   const kind=this.lastHit?.kind,setup=this.touch<3&&(SETS.has(kind)||T.PASSES.includes(kind));
@@ -3012,7 +3057,12 @@ class Match{
     reason:kind===play.actions[0]?play.reason:'首选触球点来不及到位，改用可接到的动作'};
    return;
   }
-  this.decisions[team]={kind:null,player:null,reason:'当前没有球员能及时进入合法触球范围'};
+  if(this.roster.profiled&&(team!==this.possession||this.rallyService?.scrambled&&!this.rallyService.received)){
+   const pursuer=this.players.filter(p=>p.team===team&&p.id!==this.lastPlayer).sort((a,b)=>this.reachTime(a,landing)-this.reachTime(b,landing))[0];
+   this.defensiveChase={player:pursuer.id,x:landing.x,y:landing.y};
+   this.message='追球 · 尝试扑救';
+  }
+  this.decisions[team]={kind:null,player:this.defensiveChase?.player??null,reason:'最近的球员继续追赶落点'};
  }
  contactFor(plan,ball=this.ball){
   const p=plan.p,side=this.side(p.team),aim=A.contactLocal(p,ball,attackFace(side,plan.kind));
@@ -3040,7 +3090,8 @@ class Match{
    }
   }
   const stance=this.stance(kind,plan,team);
-  if(!plan.jumped&&plan.t>(def.jumpLead||0)+.14&&plan.age>.14&&plan.p.motion.name!==kind){
+  const setterAttack=this.roster.profiled&&team===this.possession&&this.touch===1&&['dump','backAttack'].includes(kind);
+  if(!setterAttack&&!plan.jumped&&plan.t>(def.jumpLead||0)+.14&&plan.age>.14&&plan.p.motion.name!==kind){
    const best=this.players.filter(p=>p.team===team&&p.id!==this.lastPlayer&&!this.locked(p))
     .sort((a,b)=>this.reachTime(a,stance)-this.reachTime(b,stance))[0];
    if(best&&best!==plan.p&&this.reachTime(best,stance)+.22<this.reachTime(plan.p,stance)){
@@ -3078,34 +3129,38 @@ class Match{
  setPlay(p,kind){
   const side=this.side(p.team),team=this.players.filter(q=>q.team===p.team&&q!==p);
   const fast=kind==='quickSet',back=kind==='backSet',mode=this.roster.profiled?this.currentTactic(p.team):this.tactics[p.team];
-  const powerBack=mode==='power'&&Math.abs(p.x)>2.45&&
+  const powerBack=!this.roster.profiled&&mode==='power'&&Math.abs(p.x)>2.45&&
    team.some(q=>q.role===2&&Math.abs(q.x)>4&&Math.abs(q.y-p.y)<3.6)&&this.rng.next()<.47;
   const x=side*(powerBack?3.7:fast?1.4:1.18+Math.abs(p.y)*.12);
   const high=this.coachOrder(p.team)==='high';
   const z=fast?3.73:high?4.04:3.88,time=fast?.81:high?1.2:1.12;
   const lanes=back?[p.y>=0?-2.65:2.65,0]:[-2.55,0,2.55];
   if(this.roster.profiled){
-   const origin=this.ball,action=powerBack?'backAttack':'spike',lead=A.ACTIONS[action].jumpLead;
+   const origin=this.ball;
    const blockers=this.players.filter(q=>q.team!==p.team&&Math.abs(q.x)<1.35);
    const options=back?lanes:new Set([...lanes,...team.map(q=>clamp(q.y+q.vy*.16,-3.32,3.32))]);
-   const depths=powerBack||fast?[x]:[x,side*2.3];
+   const depths=fast?[1.4]:[1.35,2.3,3.95,4.45];
    const swings=depths.flatMap(depth=>Array.from(options,y=>{
-    const dest={x:depth,y,z};
-    const arc={...origin,...B.aim(origin,dest,time),aero:null};
+    const rear=depth>3.4,action=rear?'backAttack':'spike',lead=A.ACTIONS[action].jumpLead;
+    const dest={x:side*depth,y,z};
+    const travel=rear?Math.max(1.18,time):time;
+    const arc={...origin,...B.aim(origin,dest,travel),aero:null};
     const impact=B.predict(arc,contactProfiles[action].height);
     if(!impact||!ownHalf(side,impact.x)||Math.abs(impact.y)>4.25)return null;
     const foot=this.stance(action,impact,p.team);
-    if(Math.abs(foot.x)<(powerBack?3.48:NET_MARGIN+.09))return null;
+    if(Math.abs(foot.x)<(rear?3.48:NET_MARGIN+.09))return null;
     const pressure=blockers.reduce((value,q)=>Math.max(value,.17*Math.max(0,1-Math.abs(q.y+q.vy*.13-impact.y)/1.3)),0);
     const hitters=team.map(q=>{
      const spare=impact.t-lead-this.reachTime(q,foot);
-     return {spare,rank:spare+(q.skills.attack-.9)*.26+(C.energy(q)-70)*.0013-pressure};
+     const approach=rear?(q.role===2?.09:0)+(mode==='power'?.08:0)-.13:0;
+     const rank=Math.min(spare,.28)+(q.skills.attack-.9)*.31+(C.energy(q)-70)*.002-pressure+approach;
+     return {spare,rank:spare>=-.09?rank:spare-.35};
     }).sort((a,b)=>b.rank-a.rank);
-    return {dest,...hitters[0]};
+    return {dest,travel,rear,...hitters[0]};
    })).filter(Boolean).sort((a,b)=>b.rank-a.rank);
    const best=swings[0];
    if(fast&&(!best||best.spare<.085))return this.setPlay(p,'set');
-   if(best&&best.spare>=-.14)return {kind,target:best.dest,time};
+   if(best&&best.spare>=-.14)return {kind,target:best.dest,time:best.travel,rear:best.rear};
    const hitter=[...team].sort((a,b)=>this.recoveryTime(a)-this.recoveryTime(b)||Math.abs(a.x)-Math.abs(b.x))[0];
    return {kind,target:{x:side*clamp(Math.abs(hitter.x)-.4,1.34,4.75),y:clamp(hitter.y,-2.9,2.9),z:3.87},time:1.34};
   }
@@ -3155,7 +3210,7 @@ class Match{
   })).sort((a,b)=>b.rank-a.rank);
   return {target:choices[0].target,duration:choices[0].duration};
  }
- hit(p,kind){
+ hit(p,kind,contactError=0){
   if(this.possession!==p.team){this.possession=p.team;this.touch=0;this.lastPlayer=null;}
   if(p.id===this.lastPlayer)return this.point(1-p.team,'连击');
   if(++this.touch>3)return this.point(1-p.team,'四次触球');
@@ -3169,6 +3224,16 @@ class Match{
    const outlet=support?partners.find(q=>support[q.id]&&Math.abs(support[q.id].x)<4):null;
    const setter=this.roster.profiled&&outlet?outlet:preferred;
    const low=kind==='dive'||kind==='oneArmSave';
+   const serve=this.rallyService;
+   const speed=this.lastHit?.speed||0;
+   if(this.roster.profiled&&serve&&!serve.received&&!serve.scrambled&&
+      contactError>(low?.085:.112)&&speed>46&&
+      this.rng.next()<clamp(.26+(speed-60)*.005-(p.skills.control-.85)*.65,.12,.43)){
+    const y=clamp(this.ball.y+Math.sign(this.ball.vy||p.y||1)*1.45,-5.1,5.1);
+    this.launch(p,kind,{x:side*clamp(Math.abs(this.ball.x)+1.05,1.35,9.38),y,z:.105},.29,true);
+    this.message='接发失控 · 队友补救';
+    return;
+   }
    const pressure=clamp(((this.lastHit?.speed||0)-48)/76+this.rallyFatigue()*.65,0,.85);
    const short=!low&&this.currentTactic(p.team)==='placement'&&Math.abs(this.ball.x)<5.6&&
     setter.y*p.y>0&&this.rng.next()<.28;
@@ -3179,6 +3244,7 @@ class Match{
   }else if(SETS.has(kind)){
    const play=this.setPlay(p,kind);
    this.launch(p,kind,play.target,play.time);
+   if(play.rear&&this.plan)this.message='前排牵制 · 二传送往后排';
   }else{
    const {target,duration}=this.plan?.kind===kind&&this.plan.shot?this.plan.shot:this.attackPlay(p,kind);
    this.launch(p,kind,target,duration);
@@ -3189,7 +3255,8 @@ class Match{
   this.scoreTrend.push(winner);if(this.scoreTrend.length>8)this.scoreTrend.shift();
   C.review(this,winner,true);C.review(this,1-winner,true);
  }
- const service=this.rallyService,ace=!!service&&!service.received&&winner===service.team;if(ace){this.aces[winner]++;this.serveStats[service.kind].aces++;reason='ACE · '+B.SERVES[service.kind].label+'直接得分';this.emit('ace',{winner,kind:service.kind});}else if(service&&!service.received&&winner!==service.team)this.serveStats[service.kind].errors++;this.message=this.teams[winner].name+'得分 · '+reason;this.emit('point',{winner,reason,ace,score:[...this.score]});this.players.forEach(p=>{if(p.z>0||p.jv>0)return;p.vx=p.vy=p.moveSpeed=0;if(p.team===winner&&!this.locked(p))this.action(p,'celebrate');});if(winner!==this.server){if(this.served[winner])this.servers[winner]=(this.servers[winner]+1)%3;this.server=winner;}const target=this.setTarget();if(setWon(this.score,target)){this.sets[winner]++;this.history.push([...this.score]);this.lastSetWin={winner,at:this.simTime};
+ const service=this.rallyService,ace=!!service&&!service.received&&winner===service.team;if(ace){this.aces[winner]++;this.serveStats[service.kind].aces++;reason='ACE · '+(service.scrambled?'接发救起失败':B.SERVES[service.kind].label+'直接得分');this.emit('ace',{winner,kind:service.kind});}else if(service&&!service.received&&winner!==service.team)this.serveStats[service.kind].errors++;this.message=this.teams[winner].name+'得分 · '+reason;const acePlayer=ace?(service.player||this.serverPlayer().id):undefined;
+ this.emit('point',{winner,reason,ace,acePlayer,score:[...this.score]});this.players.forEach(p=>{if(p.z>0||p.jv>0)return;p.vx=p.vy=p.moveSpeed=0;if(p.team===winner&&!this.locked(p))this.action(p,'celebrate');});if(winner!==this.server){if(this.served[winner])this.servers[winner]=(this.servers[winner]+1)%3;this.server=winner;}const target=this.setTarget();if(setWon(this.score,target)){this.sets[winner]++;this.history.push([...this.score]);this.lastSetWin={winner,at:this.simTime};
  this.emit('setWon',{winner,number:this.history.length,score:[...this.score]});
  if(this.sets[winner]>(this.bestOf>>1)){this.state='finished';this.winTime=this.simTime;this.result={winner,sets:[...this.sets],history:this.history,seed:this.seed,appearances:Object.keys(this.stats.players).filter(id=>this.stats.players[id].played)};this.message=this.teams[winner].name+'赢得比赛';this.emit('finished',this.result);return;}this.state='interval';this.wait=5;this.message=this.teams[winner].name+'拿下本局 · 即将换边';}else if(target===15&&!this.deciderSwapped&&this.score[winner]===8){this.sideFlip=!this.sideFlip;this.deciderSwapped=true;}}
  step(dt=DT){
@@ -3204,9 +3271,24 @@ class Match{
    A.travelTick(p,previous[i].id===p.id?previous[i]:p,dt);
   });
  }
- simulate(dt=DT){this.simTime+=dt;this.players.forEach(p=>{A.tick(p,dt);if(p.z>0||p.jv>0){if(['point','interval','finished'].includes(this.state)){p.x+=p.vx*dt;p.y+=p.vy*dt;}p.z+=p.jv*dt-.5*G*dt*dt;p.jv-=G*dt;if(p.z<=0){const from=A.pose({...p,z:.001,jv:Math.min(p.jv,-.01)});p.z=0;p.jv=0;this.action(p,'land');p.motion.from=from;p.motion.blendAge=0;this.emit('land',{player:p.id});}}});this.stepLoose(dt);if(this.state==='finished')return;if(this.started)this.time+=dt;
- if(this.state!=='rally'){this.wait-=dt;if(this.state==='prepare'){this.prepareServe(dt);return;}this.players.forEach(p=>{if(p.motion.name==='celebrate'&&p.motion.age<A.ACTIONS.celebrate.duration)return;this.locomotion(p);});if(this.wait<=0){if(this.state==='interval'){this.score=[0,0];this.sideFlip=!this.sideFlip;this.firstServer=1-this.firstServer;this.server=this.firstServer;this.servers=[0,0];this.served=[false,false];}this.rally++;this.state='prepare';this.resetPositions();this.message='准备发球';}return;}
- const plan=this.updatePlan(dt);
+ simulate(dt=DT){this.simTime+=dt;this.players.forEach(p=>{A.tick(p,dt);if(p.z>0||p.jv>0){if(['point','interval','finished'].includes(this.state)){p.x+=p.vx*dt;p.y+=p.vy*dt;}p.z+=p.jv*dt-.5*G*dt*dt;p.jv-=G*dt;if(p.z<=0){const from=A.pose({...p,z:.001,jv:Math.min(p.jv,-.01)});p.z=0;p.jv=0;this.action(p,'land');p.motion.from=from;p.motion.blendAge=0;this.emit('land',{player:p.id});}}});this.stepLoose(dt);if(this.state==='finished')return;if(this.started&&!this.timeout)this.time+=dt;
+ if(this.state!=='rally'){this.wait-=dt;if(this.state==='prepare'){this.prepareServe(dt);return;}this.players.forEach(p=>{if(p.motion.name==='celebrate'&&p.motion.age<A.ACTIONS.celebrate.duration)return;this.locomotion(p);});if(this.wait<=0){
+  if(this.timeout)this.timeout=null;
+  else if(this.coaching&&this.state==='point'){
+   const team=C.chooseTimeout(this);
+   if(team!==undefined){
+    const coach=this.coaches[team];
+    coach.timeouts--;coach.lastTimeout=this.rally;
+    this.timeout={team};this.wait=8;
+    const message=this.teams[team].name+'请求战术暂停';
+    this.message=message;
+    C.speak(this,team,'先呼吸，稳住一传。接发分开站，后排跟上补位。',8);
+    this.emit('timeout',{team,remaining:coach.timeouts});
+    return;
+   }
+  }
+  if(this.state==='interval'){this.score=[0,0];this.sideFlip=!this.sideFlip;this.firstServer=1-this.firstServer;this.server=this.firstServer;this.servers=[0,0];this.served=[false,false];}this.rally++;this.state='prepare';this.resetPositions();this.message='准备发球';}return;}
+ const plan=this.updatePlan(dt),chase=this.defensiveChase;
  this.players.forEach(p=>{
   const side=this.side(p.team);
   let x=side*[1.8,4.3,7][p.role],y=[-2.3,2.3,0][p.role],speed=p.speed*C.pace(p)*(1-this.rallyFatigue()*.45),margin=Math.abs(p.x)<NET_MARGIN||p.motion.name==='block'?BLOCK_MARGIN:NET_MARGIN;
@@ -3216,6 +3298,11 @@ class Match{
   if(plan?.p===p&&plan.age>plan.react){
    ({x,y}=this.stance(plan.kind,plan,p.team));
    if(['dive','oneArmSave'].includes(p.motion.name)&&Math.hypot(p.x-x,p.y-y)<.35)speed=Math.min(speed,3.3);
+  }else if(!plan&&chase?.player===p.id){
+   const target=this.stance('dive',chase,p.team);
+   ({x,y}=target);
+   if(this.ball.z<1.1&&this.ball.vz<0&&Math.hypot(x-p.x,y-p.y)<1.55&&!this.locked(p)&&p.z<.02)
+    this.action(p,'dive');
   }else if(p.team!==plan?.p.team&&plan&&ATTACKS.has(plan.kind)){
    if(plan.blocker?plan.blocker===p.id:p.role===0){
     const shot=plan.shot;
@@ -3234,20 +3321,23 @@ class Match{
     y=clamp(plan.y*.52+(shortCover?2.15:-2.15),-4.15,4.15);
     x=side*(shortCover?(short?2.65:tactic==='defense'?4.25:4.7):6.8);
    }
+  }else if(this.roster.profiled&&plan&&SETS.has(plan.kind)&&p.team!==plan.p.team&&p.role===0&&plan.support){
+   const decoy=Object.values(plan.support).find(target=>Math.abs(target.x)<3);
+   if(decoy){x=side*NET_MARGIN;y=decoy.y*.72;}
   }else if(plan&&p.team===plan.p.team&&p!==plan.p){
    if(plan.support?.[p.id])({x,y}=plan.support[p.id]);
    else y=clamp(plan.y*.36+(p.role===1?2.1:-2.1),-4.15,4.15);
   }
   if(p.blockedRally&&this.lastHit&&!ATTACKS.has(this.lastHit.kind)&&!SETS.has(this.lastHit.kind))p.blockedRally=0;
   x=side*clamp(side*x,margin,11);y=clamp(y,-5.6,5.6);
-  if(this.locked(p)&&plan?.p!==p)x=p.x,y=p.y;
+  if(this.locked(p)&&plan?.p!==p&&chase?.player!==p.id)x=p.x,y=p.y;
   this.move(p,x,y,dt,speed);
   this.holdHalf(p,margin);
   this.locomotion(p);
  });
  const b=this.ball,old={...b};B.step(b,dt);
  if(old.x!==0&&old.x*b.x<=0){let f=-old.x/(b.x-old.x),z=old.z+(b.z-old.z)*f,y=old.y+(b.y-old.y)*f;if(Math.abs(y)>4.6)return this.point(1-this.possession,'标志杆外过网');if(z<2.535){b.x=old.x>0?.12:-.12;b.vx*=-.24;b.vz*=.4;this.plan=null;this.planNext();this.message='球触网';}else if(!B.SERVES[this.lastHit?.kind]){let blockError=0;let blocker=this.players.find(p=>{if(p.team===this.possession||p.motion.name!=='block'||p.z<.4||Math.abs(p.y-y)>.30||Math.abs(p.x)>.8||Math.abs(p.motion.age-A.ACTIONS.block.contact)>.19)return false;const aim=A.contactLocal(p,{x:0,y,z},-this.side(p.team)),rig=A.skeleton(p,aim);const error=Math.min(...rig.arms.map(a=>Math.hypot(a.hand.x-aim.x,a.hand.y-aim.y)));if(error>.15)return false;blockError=error;return true;});if(blocker){b.x=-this.side(blocker.team)*.018;b.vx=-b.vx*.35;b.vy*=.48;b.vz=-.65;this.possession=blocker.team;this.touch=0;this.lastPlayer=null;blocker.contact=A.contactLocal(blocker,b,-this.side(blocker.team));this.lastHit={at:this.simTime,speed:Math.hypot(b.vx,b.vy,b.vz)*3.6,height:b.z,kind:'block',player:blocker.id,team:blocker.team,contactError:blockError,position:{x:b.x,y:b.y,z:b.z}};this.hitCount++;this.rallyContacts++;this.emit('hit',this.lastHit);this.planNext();this.message='双手封网 · 拦网反弹';}}}
- if(plan&&this.plan===plan&&plan.t<=.025&&plan.t>=-.09&&b.vz<0){let impact=null;for(const f of [0,.25,.5,.75,1]){const at={x:old.x+(b.x-old.x)*f,y:old.y+(b.y-old.y)*f,z:old.z+(b.z-old.z)*f},c=this.contactFor(plan,at);if(c.error<.15&&c.depth<.28&&at.z>.2){impact={at,c};break;}}if(impact){Object.assign(b,impact.at);plan.p.contact=impact.c.aim;this.hit(plan.p,plan.kind);return;}if(plan.t<-.075){
+ if(plan&&this.plan===plan&&plan.t<=.025&&plan.t>=-.09&&b.vz<0){let impact=null;for(const f of [0,.25,.5,.75,1]){const at={x:old.x+(b.x-old.x)*f,y:old.y+(b.y-old.y)*f,z:old.z+(b.z-old.z)*f},c=this.contactFor(plan,at);if(c.error<.15&&c.depth<.28&&at.z>.2){impact={at,c};break;}}if(impact){Object.assign(b,impact.at);plan.p.contact=impact.c.aim;this.hit(plan.p,plan.kind,impact.c.error);return;}if(plan.t<-.075){
     this.plan=null;
     if(this.roster.profiled&&b.z>.28)this.planNext();
    }}
@@ -3887,7 +3977,7 @@ const speech=[0,1].map(team=>{
 function updateFitness(){
  for(const side of [0,1]){
   const team=teamOnSide(match,side),club=match.teams[team];
-  $('staminaTitle'+side).textContent=club.name+' · 体力';
+  $('staminaTitle'+side).textContent=club.name+' · 暂停 '+match.coaches[team].timeouts+'/2';
   $('staminaTitle'+side).style.setProperty('--team-accent',club.uniform.primary);
   for(const [slot,row] of fitnessRows[side].entries()){
    const p=match.players[team*3+slot],number=match.rosterNumber(p),value=Math.round(YWCoach.energy(p));
@@ -4025,7 +4115,9 @@ function readCurrent(c){
  const frozen=P.project(roster,c.lineups,year,c.enrollments||{});
  const restored=YW.Match.restore(frozen,c.match,{coaching:true});
  const point=restored.lastPoint,winner=restored.teams[point?.winner];
- if(restored.state==='finished'&&restored.result){
+ if(restored.timeout){
+  restored.message=restored.teams[restored.timeout.team].name+'请求战术暂停';
+ }else if(restored.state==='finished'&&restored.result){
   restored.message=restored.teams[restored.result.winner].name+'赢得比赛';
  }else if(restored.state==='interval'&&winner){
   restored.message=winner.name+'拿下本局 · 即将换边';
@@ -4064,7 +4156,7 @@ function playNewEvents(m){
 }
 function updateUI(){const m=match;updateFitness();updateMatchData();updateCrowd();
  $('gameMonth').textContent='第 '+season.year+' 赛季 · '+season.month+' 月';['A','B'].forEach((s,slot)=>{const i=teamOnSide(m,slot);updateCrest(s,m.teams[i]);$('team'+s).textContent=m.teams[i].name;$('country'+s).textContent=(i===m.homeTeam?'主场 · ':'客场 · ')+m.teams[i].region;$('score'+s).textContent=m.score[i];$('sets'+s).textContent='已赢 '+m.sets[i]+' 局';$('serve'+s).style.visibility=m.server===i?'visible':'hidden';});
- const f=season.fixture(activeFixture),betweenSets=['interval','finished'].includes(m.state);$('matchtitle').textContent=(f?'第 '+season.year+' 赛季 · '+YWSeason.monthOf(f)+' 月 · '+(f.label||f.group+' 组 · 第 '+f.round+' 轮'):'邀请赛')+' · '+(m.bestOf===3?'三局两胜':'五局三胜')+(m.quick?' · 每局 7 分':' · 本局 '+m.setTarget(m.history.length-Number(betweenSets))+' 分')+' · '+m.teams[m.homeTeam].name+'主场';$('setLabel').textContent='第 '+(m.history.length+Number(!betweenSets))+' 局';const t=Math.floor(m.time);$('timer').textContent=(t>=3600?Math.floor(t/3600)+':':'')+String(Math.floor(t/60)%60).padStart(2,'0')+':'+String(t%60).padStart(2,'0');$('speed').textContent=m.lastHit?m.lastHit.speed.toFixed(2):'—';$('height').textContent=m.lastHit?m.lastHit.height.toFixed(2):'—';$('rallyLabel').textContent='回合 '+m.rally+' · '+m.rallyContacts+' 次触球';$('actionLabel').textContent=m.message;$('modeLabel').textContent='ACE '+m.aces[teamOnSide(m,0)]+' : '+m.aces[teamOnSide(m,1)]+' · '+m.teams[m.homeTeam].name+'主场';$('notice').classList.toggle('inactive',m.state==='rally');$('notice').classList.toggle('winner',m.state==='finished');$('notice').textContent=m.state==='prepare'?'准备发球 · '+Math.max(1,Math.ceil(m.wait)):m.message;
+ const f=season.fixture(activeFixture),betweenSets=['interval','finished'].includes(m.state);$('matchtitle').textContent=(f?'第 '+season.year+' 赛季 · '+YWSeason.monthOf(f)+' 月 · '+(f.label||f.group+' 组 · 第 '+f.round+' 轮'):'邀请赛')+' · '+(m.bestOf===3?'三局两胜':'五局三胜')+(m.quick?' · 每局 7 分':' · 本局 '+m.setTarget(m.history.length-Number(betweenSets))+' 分')+' · '+m.teams[m.homeTeam].name+'主场';$('setLabel').textContent='第 '+(m.history.length+Number(!betweenSets))+' 局';const t=Math.floor(m.time);$('timer').textContent=(t>=3600?Math.floor(t/3600)+':':'')+String(Math.floor(t/60)%60).padStart(2,'0')+':'+String(t%60).padStart(2,'0');$('speed').textContent=m.lastHit?m.lastHit.speed.toFixed(2):'—';$('height').textContent=m.lastHit?m.lastHit.height.toFixed(2):'—';$('rallyLabel').textContent='回合 '+m.rally+' · '+m.rallyContacts+' 次触球';$('actionLabel').textContent=m.message;$('modeLabel').textContent='ACE '+m.aces[teamOnSide(m,0)]+' : '+m.aces[teamOnSide(m,1)]+' · '+m.teams[m.homeTeam].name+'主场';$('notice').classList.toggle('inactive',m.state==='rally');$('notice').classList.toggle('winner',m.state==='finished');$('notice').textContent=m.timeout?m.message+' · '+Math.max(1,Math.ceil(m.wait))+' 秒':m.state==='prepare'?'准备发球 · '+Math.max(1,Math.ceil(m.wait)):m.message;
  if(simulationPending){
   $('notice').classList.remove('inactive');$('notice').textContent='正在快速结算…';
  }
