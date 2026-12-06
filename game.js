@@ -3021,11 +3021,20 @@ class Match{
    const soft=plan.kind==='tip'||plan.kind==='dump'||this.coachOrder(team)==='short';
    const side=this.side(team),lineBlock=this.currentTactic(team)==='lineBlock';
    const lane=lineBlock?(plan.y>=0?-1:1):(shot.target.y>dest.y?1:-1);
-   const short={x:side*(soft?2.45:3.5),y:clamp(dest.y+lane*.82,-3.45,3.45)};
-   const deep={x:side*clamp(Math.abs(shot.target.x)-.72,5.35,7.45),
-    y:clamp(lineBlock?plan.y+lane*3.65:A.mix(shot.target.y,plan.y,.22),-3.9,3.9)};
+   const hard=T.isPower(plan.kind);
+   const aero={spin:hard?1.4:0};
+   const predicted=hard&&Number.isFinite(plan.z)?
+    B.predict({...plan,...B.aim(plan,shot.target,shot.duration,aero),aero},contactProfiles.receive.height):null;
+   const intercept=predicted&&ownHalf(side,predicted.x)?predicted:null;
+   const baseDepth=clamp(Math.abs(shot.target.x)-.72,5.35,7.45);
+   const deepDepth=intercept?A.mix(baseDepth,clamp(Math.abs(intercept.x)+.50,3.3,8.05),.55):baseDepth;
+   const readY=intercept?A.mix(plan.y,intercept.y,.60):A.mix(shot.target.y,plan.y,.22);
+   const short={x:side*(soft?2.45:hard?clamp(deepDepth-1.75,2.25,4.7):3.5),
+    y:clamp(dest.y-lane*(hard?1.05:-.82),-3.45,3.45)};
+   const deep={x:side*deepDepth,
+    y:clamp(lineBlock?A.mix(readY,plan.y+lane*3.65,.40):readY,-4.15,4.15)};
    if(Math.abs(short.y-deep.y)<1.1)short.y=clamp(short.y-lane*1.8,-3.75,3.75);
-   const costOf=(a,b)=>this.reachTime(a,short)+this.reachTime(b,deep);
+   const costOf=(a,b)=>this.reachTime(a,short)*(hard?.8:1)+this.reachTime(b,deep)*(hard?1.25:1);
    const [a,b]=costOf(defenders[0],defenders[1])<=costOf(defenders[1],defenders[0])?defenders:[defenders[1],defenders[0]];
    plan.shortCover=a.id;plan.defense={[a.id]:short,[b.id]:deep};
    return;
@@ -3365,7 +3374,8 @@ class Match{
   const wing=Math.sign(origin.y||p.y||1);
   const lanes=kind==='lineSpike'?[wing*3.52,wing*4.03,wing*2.9]:[-4.12,-2.25,0,2.25,4.12];
   const duration=short?(kind==='dump'?1.03:.91):roll?.98:
-   kind==='return'?1.65:this.rng.range(.44,.60)*(this.roster.profiled?1.13-(p.skills.attack||.9)*.16:1);
+   kind==='return'?1.65:this.rng.range(this.roster.profiled?.47:.44,this.roster.profiled?.61:.60)*
+    (this.roster.profiled?1.13-(p.skills.attack||.9)*.16+(100-C.energy(p))*.0005:1);
   const aero={spin:T.isPower(kind)?1.4:roll?.8:0};
   const rank=(target,flightTime)=>{
    const flight={...origin,...B.aim(origin,target,flightTime,aero),aero};
@@ -3383,6 +3393,11 @@ class Match{
   const choices=lanes.flatMap(y=>depth.map(x=>{
    const target={x:-side*(x+this.rng.range(-.34,.15)),y:y+this.rng.range(-.22,.22),z:0};
    let t=duration;
+   if(this.roster.profiled&&T.isPower(kind)){
+    const travel=Math.hypot(target.x-origin.x,target.y-origin.y,origin.z);
+    const topSpeed=21+(p.skills.attack||.9)*6;
+    t=Math.max(t,travel/topSpeed);
+   }
    if(this.roster.profiled&&kind==='return'){
     const fraction=clamp(origin.x/(origin.x-target.x),.018,.97);
     const rise=2.84-(1-fraction)*origin.z;
@@ -3417,13 +3432,14 @@ class Match{
     this.message='接发失控 · 队友补救';
     return;
    }
+   const hardDig=this.roster.profiled&&T.isPower(this.lastHit?.kind);
    const pressure=clamp(((this.lastHit?.speed||0)-48)/76+this.rallyFatigue()*.65,0,.85);
    const short=!low&&this.currentTactic(p.team)==='placement'&&Math.abs(this.ball.x)<5.6&&
     setter.y*p.y>0&&this.rng.next()<.28;
    const variation=this.rng.range(-pressure,pressure);
    const target={x:side*(low?3.7:short?1.95:2.95+variation*.9),
-    y:clamp((support?.[setter.id]?.y??setter.y)*.76+variation*1.15,-2.9,2.9),z:short?2.78:low?2.24:2.34-pressure*.37};
-   this.launch(p,kind,target,short?1.49:low?1.44:1.17+variation*.05);
+    y:clamp((support?.[setter.id]?.y??setter.y)*.76+variation*1.15,-2.9,2.9),z:short?2.78:low?2.24:hardDig?2.39-pressure*.30:2.34-pressure*.37};
+   this.launch(p,kind,target,short?1.49:low?1.44:hardDig?1.28+variation*.04:1.17+variation*.05);
   }else if(SETS.has(kind)){
    const play=this.setPlay(p,kind);
    this.launch(p,kind,play.target,play.time);
