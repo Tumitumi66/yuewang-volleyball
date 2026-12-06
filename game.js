@@ -1430,9 +1430,20 @@ ACTIONS.coachSignal={label:'教练指挥',sideline:true,duration:1.35,frames:[
 ]};
 ARM_TRACKS.coachSignal=[[0,-82,-76,-87,-70],[.32,-84,-75,-18,7],[.55,-85,-71,18,27],
  [.79,-83,-72,4,15],[1.35,-82,-76,-87,-70]];
-const PLATFORM=['receive','return','dive','oneArmSave'];
+ACTIONS.flyDive={label:'飞身单臂救球',contact:.30,duration:1.02,frames:[
+ F(0,{hip:.78,lean:.36,lx:-.32,rx:.36}),
+ F(.12,{hip:.70,lean:.78,hx:.12,lx:-.48,rx:-.26,ly:.24,ry:.12}),
+ F(.30,{hip:.39,lean:1.32,hx:.19,lx:-.60,rx:-.47,ly:.34,ry:.24}),
+ F(.48,{hip:.31,lean:1.27,hx:.18,lx:-.52,rx:-.39,ly:.12,ry:.09}),
+ F(.68,{hip:.47,lean:.76,hx:.09,lx:-.35,rx:.25}),
+ F(1.02,BASE)
+]};
+ARM_TRACKS.flyDive=[[0,-76,-31,-67,-28],[.12,-92,-35,-40,-18],[.30,-63,-18,-9,-3],
+ [.48,-53,-12,-25,-15],[.68,-46,-31,-53,-23],[1.02,-75,-25,-75,-25]];
+const diveLift=age=>age<.5?.26*Math.sin(Math.PI*clamp(age/.5,0,1)):0;
+const PLATFORM=['receive','return','dive','oneArmSave','flyDive'];
 const TWO_HAND=['set','jumpSet','overheadDig','quickSet','backSet','block'];
-function contactArm(name){return TWO_HAND.includes(name)||PLATFORM.includes(name)&&name!=='oneArmSave'?0:1;}
+function contactArm(name){return TWO_HAND.includes(name)||PLATFORM.includes(name)&&!['oneArmSave','flyDive'].includes(name)?0:1;}
 function contactPoint(name,rig){
  const {elbow,hand}=rig.arms[contactArm(name)];
  return PLATFORM.includes(name)?{x:mix(elbow.x,hand.x,.72),y:mix(elbow.y,hand.y,.72)}:hand;
@@ -1466,15 +1477,15 @@ function jumpPosture(p,v){const phase=jumpPhase(p);if(!phase||phase.u<-.14)retur
 const LEG_KEYS=['hip','lx','ly','rx','ry','lth','lsh','rth','rsh','lf','rf','ltoe','rtoe','gait'];
 function pose(p){const m=p.motion||{name:'ready',age:0},out=sample(m.name,m.age,p),def=ACTIONS[m.name],speed=p.moveSpeed||0,air=jumpPhase(p)?.airborne;
  // Lower-body travel never stops just because the upper body starts an action.
- const lowSave=m.name==='dive'||m.name==='oneArmSave';
- if(speed>.18&&!air&&m.name!=='getup'&&(!lowSave||m.age<.22)&&!def.locomotion){const loc=p.travel?.mode||'run',walk=sample(loc,m.age,p),w=smooth(clamp((speed-.18)/1.2,0,1))*(lowSave?1-smooth(clamp((m.age-.07)/.15,0,1)):1);for(const k of LEG_KEYS)out[k]=mix(out[k],walk[k],w);}
+ const lowSave=['dive','oneArmSave','flyDive'].includes(m.name);
+ if(speed>.18&&!air&&!['getup','flyDive'].includes(m.name)&&(!lowSave||m.age<.22)&&!def.locomotion){const loc=p.travel?.mode||'run',walk=sample(loc,m.age,p),w=smooth(clamp((speed-.18)/1.2,0,1))*(lowSave?1-smooth(clamp((m.age-.07)/.15,0,1)):1);for(const k of LEG_KEYS)out[k]=mix(out[k],walk[k],w);}
  const result=m.from&&m.blendAge<(m.blendDuration||.12)?blend(m.from,out,smooth(m.blendAge/(m.blendDuration||.12))):out;
  if(p.travel&&!air){result.lean+=clamp(p.travel.accel*.003,-.055,.055);result.head-=result.lean*.22;}
  return jumpPosture(p,result);}
 function travelTick(p,old,dt){const dx=p.x-old.x,dy=p.y-old.y,distance=Math.hypot(dx,dy),air=(p.z||0)>.01||(p.jv||0)>0,previous=p.travel?.speed||0,previousFace=p.travel?.face,speed=distance/dt;
  const mode=Math.abs(dy)>Math.abs(dx)*1.5?'shuffle':speed<1.8&&dx*(p.facing||1)<-.001?'backpedal':'run';
  p.travel={face:p.facing||1,speed,accel:clamp((speed-previous)/dt,-24,24),mode,dx:distance>.0001?dx/distance:(p.travel?.dx??1),dy:distance>.0001?dy/distance:(p.travel?.dy??0)};
- if(previousFace!==undefined&&previousFace!==(p.facing||1))p.footPlants=[null,null];p.moveSpeed=speed;if(air||['dive','oneArmSave','getup'].includes(p.motion.name)){p.footPlants=[null,null];return;}
+ if(previousFace!==undefined&&previousFace!==(p.facing||1))p.footPlants=[null,null];p.moveSpeed=speed;if(air||['dive','oneArmSave','flyDive','getup'].includes(p.motion.name)){p.footPlants=[null,null];return;}
  const amplitude=clamp(speed/3,.28,1);p.stride=(p.stride||0)+distance*1.25*Math.PI*2/(GAIT.stride*amplitude);
  const raw=skeleton({...p,footPlants:null}),supportRig=skeleton({...p,footPlants:null,moveSpeed:Math.max(3,speed),motion:{name:'run',age:p.motion.age}}),face=p.facing||1;p.footPlants??=[null,null];
  raw.legs.forEach((leg,i)=>{const foot=leg.foot,support=Math.min(supportRig.legs[i].foot.toe.y,supportRig.legs[i].foot.heel.y)<.045&&supportRig.legs[i].foot.pitch>-.95,anchor=p.footPlants[i];if(!support){p.footPlants[i]=null;return;}if(!anchor||Math.abs((anchor.x-p.x)*1.25)>1.05)p.footPlants[i]={x:p.x+face*foot.toe.x/1.25,y:p.y-(leg.groundY||0)/.18};});
@@ -1505,12 +1516,12 @@ function respectNet(arm,limit,name,height){
   }
  }
 }
-function skeleton(p,contact){const v=pose(p),phase=jumpPhase(p),grounded=phase?!phase.airborne||phase.height<.01:(p.z||0)<.01;if(['spike','backAttack','rollShot','jumpServe','topspinServe'].includes(p.motion?.name)){const c=ACTIONS[p.motion.name].contact,dt=p.motion.age-c;v.bw=dt<-.18?-.28:dt<.04?mix(-.28,.72,smooth((dt+.18)/.22)):mix(.72,.15,smooth(clamp((dt-.04)/.25,0,1)));v.turn=dt<0?-.16*Math.sin(Math.PI*clamp((p.motion.age-.35)/(c-.35),0,1)):.1*Math.sin(Math.PI*clamp(dt/.35,0,1));}if(PLATFORM.includes(p.motion?.name))v.aw=v.bw=-.03;if(['dive','oneArmSave','getup'].includes(p.motion?.name)){const authoredHip=v.hip;for(let lift=0;lift<=.3;lift+=.003){v.hip=authoredHip+lift;const clear=[0,1].every(i=>ik({x:v.hx+(i?.07:-.07),y:v.hip},{x:i?v.rx:v.lx,y:i?v.ry:v.ly},.475,.47,1).joint.y>=.025);if(clear)break;}for(let side=0;side<2;side++){const h={x:v.hx+(side?.07:-.07),y:v.hip},j=ik(h,{x:side?v.rx:v.lx,y:side?v.ry:v.ly},.475,.47,1),prefix=side?'r':'l';v[prefix+'th']=Math.atan2(j.joint.x-h.x,h.y-j.joint.y);v[prefix+'sh']=Math.atan2(j.end.x-j.joint.x,j.joint.y-j.end.y);}}if(v.gait<.001&&grounded){for(let side=0;side<2;side++){const [pitch,toe]=footAngles(p,v,side),foot=footPoints({x:0,y:0},pitch,toe),needed=.02-Math.min(foot.heel.y,foot.ball.y,foot.toe.y),prefix=side?'r':'l',targetY=Math.max(side?v.ry:v.ly,needed);if(targetY>(side?v.ry:v.ly)+.001){const h={x:v.hx+(side?.07:-.07),y:v.hip},j=ik(h,{x:side?v.rx:v.lx,y:targetY},.475,.47,1);v[prefix+'th']=Math.atan2(j.joint.x-h.x,h.y-j.joint.y);v[prefix+'sh']=Math.atan2(j.end.x-j.joint.x,j.joint.y-j.end.y);}}}if(grounded&&p.footPlants){p.footPlants.forEach((anchor,i)=>{if(!anchor)return;const [pitch,toe]=footAngles(p,v,i),f=footPoints({x:0,y:0},pitch,toe),dx=(p.renderFootPlants?.[i]?.x??((anchor.x-p.x)*(p.facing||1)*1.25))-f.toe.x-v.hx-(i?.07:-.07),ankleY=.02+(p.renderFootPlants?.[i]?.groundY??(-(anchor.y-p.y)*.18))-f.toe.y;if(Math.abs(dx)<.8){const ceiling=ankleY+Math.sqrt(Math.max(0,.943**2-dx*dx));v.hip=Math.min(v.hip,Math.max(v.hip-.1,ceiling));}});}const hip={x:v.hx,y:v.hip},local=(x,y)=>{const k=(v.arch||0)/.65,a=v.lean,cx=Math.abs(k)<1e-5?Math.sin(a)*y:(Math.cos(a)-Math.cos(a+k*y))/k,cy=Math.abs(k)<1e-5?Math.cos(a)*y:(Math.sin(a+k*y)-Math.sin(a))/k,r=rotate(x,0,a+k*y);return {x:r.x+cx+hip.x,y:r.y+cy+hip.y};},shoulders=['receive','return','dive'].includes(p.motion?.name)?[local(-.015,.54),local(.015,.54)]:[local(-.065+v.turn*.1,.54),local(.065-v.turn*.1,.54)],hips=[{x:hip.x-.07,y:hip.y},{x:hip.x+.07,y:hip.y}],name=p.motion?.name||'ready',def=ACTIONS[name],rad=Math.PI/180;
- const arms=shoulders.map((s,i)=>{let upper=(i?v.bu:v.au)*rad,fore=(i?v.bf:v.af)*rad,angle=i?v.bw:v.aw;const end=(u,f)=>{const elbow={x:s.x+Math.cos(u)*.36,y:s.y+Math.sin(u)*.36},wrist={x:elbow.x+Math.cos(f)*.34,y:elbow.y+Math.sin(f)*.34,z:0},hand={x:wrist.x+Math.cos(f-angle)*.08,y:wrist.y+Math.sin(f-angle)*.08,z:wrist.z};return {shoulder:s,elbow,wrist,hand,angle};};let authored=end(upper,fore);if(contact&&PLATFORM.includes(name)&&(name!=='oneArmSave'||i===1)){const delta=Math.abs(p.motion.age-def.contact),weight=1-smooth(clamp(delta/.13,0,1)),center={x:(authored.elbow.x+authored.hand.x)*.5,y:(authored.elbow.y+authored.hand.y)*.5},a=Math.atan2(center.y-s.y,center.x-s.x),b=Math.atan2(contact.y-s.y,contact.x-s.x),correction=clamp(Math.atan2(Math.sin(b-a),Math.cos(b-a)),-.12,.12)*weight;authored=end(upper+correction,fore+correction);}
+function skeleton(p,contact){const v=pose(p),phase=jumpPhase(p),grounded=phase?!phase.airborne||phase.height<.01:(p.z||0)<.01;if(['spike','backAttack','rollShot','jumpServe','topspinServe'].includes(p.motion?.name)){const c=ACTIONS[p.motion.name].contact,dt=p.motion.age-c;v.bw=dt<-.18?-.28:dt<.04?mix(-.28,.72,smooth((dt+.18)/.22)):mix(.72,.15,smooth(clamp((dt-.04)/.25,0,1)));v.turn=dt<0?-.16*Math.sin(Math.PI*clamp((p.motion.age-.35)/(c-.35),0,1)):.1*Math.sin(Math.PI*clamp(dt/.35,0,1));}if(PLATFORM.includes(p.motion?.name))v.aw=v.bw=-.03;if(['dive','oneArmSave','flyDive','getup'].includes(p.motion?.name)){const authoredHip=v.hip;for(let lift=0;lift<=.3;lift+=.003){v.hip=authoredHip+lift;const clear=[0,1].every(i=>ik({x:v.hx+(i?.07:-.07),y:v.hip},{x:i?v.rx:v.lx,y:i?v.ry:v.ly},.475,.47,1).joint.y>=.025);if(clear)break;}for(let side=0;side<2;side++){const h={x:v.hx+(side?.07:-.07),y:v.hip},j=ik(h,{x:side?v.rx:v.lx,y:side?v.ry:v.ly},.475,.47,1),prefix=side?'r':'l';v[prefix+'th']=Math.atan2(j.joint.x-h.x,h.y-j.joint.y);v[prefix+'sh']=Math.atan2(j.end.x-j.joint.x,j.joint.y-j.end.y);}}if(v.gait<.001&&grounded){for(let side=0;side<2;side++){const [pitch,toe]=footAngles(p,v,side),foot=footPoints({x:0,y:0},pitch,toe),needed=.02-Math.min(foot.heel.y,foot.ball.y,foot.toe.y),prefix=side?'r':'l',targetY=Math.max(side?v.ry:v.ly,needed);if(targetY>(side?v.ry:v.ly)+.001){const h={x:v.hx+(side?.07:-.07),y:v.hip},j=ik(h,{x:side?v.rx:v.lx,y:targetY},.475,.47,1);v[prefix+'th']=Math.atan2(j.joint.x-h.x,h.y-j.joint.y);v[prefix+'sh']=Math.atan2(j.end.x-j.joint.x,j.joint.y-j.end.y);}}}if(grounded&&p.footPlants){p.footPlants.forEach((anchor,i)=>{if(!anchor)return;const [pitch,toe]=footAngles(p,v,i),f=footPoints({x:0,y:0},pitch,toe),dx=(p.renderFootPlants?.[i]?.x??((anchor.x-p.x)*(p.facing||1)*1.25))-f.toe.x-v.hx-(i?.07:-.07),ankleY=.02+(p.renderFootPlants?.[i]?.groundY??(-(anchor.y-p.y)*.18))-f.toe.y;if(Math.abs(dx)<.8){const ceiling=ankleY+Math.sqrt(Math.max(0,.943**2-dx*dx));v.hip=Math.min(v.hip,Math.max(v.hip-.1,ceiling));}});}const hip={x:v.hx,y:v.hip},local=(x,y)=>{const k=(v.arch||0)/.65,a=v.lean,cx=Math.abs(k)<1e-5?Math.sin(a)*y:(Math.cos(a)-Math.cos(a+k*y))/k,cy=Math.abs(k)<1e-5?Math.cos(a)*y:(Math.sin(a+k*y)-Math.sin(a))/k,r=rotate(x,0,a+k*y);return {x:r.x+cx+hip.x,y:r.y+cy+hip.y};},shoulders=['receive','return','dive'].includes(p.motion?.name)?[local(-.015,.54),local(.015,.54)]:[local(-.065+v.turn*.1,.54),local(.065-v.turn*.1,.54)],hips=[{x:hip.x-.07,y:hip.y},{x:hip.x+.07,y:hip.y}],name=p.motion?.name||'ready',def=ACTIONS[name],rad=Math.PI/180;
+ const arms=shoulders.map((s,i)=>{let upper=(i?v.bu:v.au)*rad,fore=(i?v.bf:v.af)*rad,angle=i?v.bw:v.aw;const end=(u,f)=>{const elbow={x:s.x+Math.cos(u)*.36,y:s.y+Math.sin(u)*.36},wrist={x:elbow.x+Math.cos(f)*.34,y:elbow.y+Math.sin(f)*.34,z:0},hand={x:wrist.x+Math.cos(f-angle)*.08,y:wrist.y+Math.sin(f-angle)*.08,z:wrist.z};return {shoulder:s,elbow,wrist,hand,angle};};let authored=end(upper,fore);if(contact&&PLATFORM.includes(name)&&(!['oneArmSave','flyDive'].includes(name)||i===1)){const delta=Math.abs(p.motion.age-def.contact),weight=1-smooth(clamp(delta/.13,0,1)),center={x:(authored.elbow.x+authored.hand.x)*.5,y:(authored.elbow.y+authored.hand.y)*.5},a=Math.atan2(center.y-s.y,center.x-s.x),b=Math.atan2(contact.y-s.y,contact.x-s.x),correction=clamp(Math.atan2(Math.sin(b-a),Math.cos(b-a)),-.12,.12)*weight;authored=end(upper+correction,fore+correction);}
  // Reach correction is tightly limited; it cannot turn a limb inside-out to chase a ball.
  if(contact&&def?.contact!==undefined){const delta=Math.abs(p.motion.age-def.contact),w=delta<.09?1-smooth(delta/.09):0,forearm=PLATFORM.includes(name),two=forearm||TWO_HAND.includes(name);if(w>0&&(two||i===1)&&!forearm){const dir={x:Math.cos(fore-angle),y:Math.sin(fore-angle)},target={x:contact.x-dir.x*.08,y:contact.y-dir.y*.08};const candidates=[ik(s,target,.36,.34,1),ik(s,target,.36,.34,-1)];candidates.sort((a,b)=>Math.hypot(a.joint.x-authored.elbow.x,a.joint.y-authored.elbow.y)-Math.hypot(b.joint.x-authored.elbow.x,b.joint.y-authored.elbow.y));const c=candidates[0],wrap=n=>Math.atan2(Math.sin(n),Math.cos(n)),du=clamp(wrap(Math.atan2(c.joint.y-s.y,c.joint.x-s.x)-upper),-.22,.22),df=clamp(wrap(Math.atan2(c.end.y-c.joint.y,c.end.x-c.joint.x)-fore),-.24,.24);authored=end(upper+du*w,fore+df*w);}}return authored;});
  const legs=hips.map((h,i)=>{let a;if(v.gait>=0){const th=i?v.rth:v.lth,sh=i?v.rsh:v.lsh;h={x:hip.x+(i?1:-1)*mix(.07,.015,v.gait),y:hip.y};const knee={x:h.x+Math.sin(th)*.475,y:h.y-Math.cos(th)*.475},ankle={x:knee.x+Math.sin(sh)*.47,y:knee.y-Math.cos(sh)*.47};a={joint:knee,end:ankle};}else a=ik(h,{x:i?v.rx:v.lx,y:i?v.ry:v.ly},.475,.47,1);const [pitch,toe]=footAngles(p,v,i);return {hip:h,knee:a.joint,ankle:a.end,foot:footPoints(a.end,pitch,toe)};});
- if(grounded&&p.travel?.speed>.18){legs.forEach(leg=>{const reach=leg.ankle.x-leg.hip.x,dx=p.travel.dx*(p.facing||1),gy=-reach/1.25*p.travel.dy*.18,solved=ik(leg.hip,{x:leg.hip.x+reach*dx,y:leg.ankle.y+gy},.475,.47,1);leg.groundY=gy;leg.knee=solved.joint;leg.ankle=solved.end;leg.foot=footPoints(leg.ankle,leg.foot.pitch,leg.foot.toePitch);});}
+ if(grounded&&p.travel?.speed>.18&&name!=='flyDive'){legs.forEach(leg=>{const reach=leg.ankle.x-leg.hip.x,dx=p.travel.dx*(p.facing||1),gy=-reach/1.25*p.travel.dy*.18,solved=ik(leg.hip,{x:leg.hip.x+reach*dx,y:leg.ankle.y+gy},.475,.47,1);leg.groundY=gy;leg.knee=solved.joint;leg.ankle=solved.end;leg.foot=footPoints(leg.ankle,leg.foot.pitch,leg.foot.toePitch);});}
  if(grounded&&p.footPlants){legs.forEach((leg,i)=>{const anchor=p.footPlants[i];if(!anchor)return;const foot=leg.foot,offset={x:foot.toe.x-leg.ankle.x,y:foot.toe.y-leg.ankle.y},target={x:(p.renderFootPlants?.[i]?.x??((anchor.x-p.x)*(p.facing||1)*1.25))-offset.x,y:.02+(p.renderFootPlants?.[i]?.groundY??(-(anchor.y-p.y)*.18))-offset.y};leg.groundY=p.renderFootPlants?.[i]?.groundY??(-(anchor.y-p.y)*.18);if(Math.hypot(target.x-leg.hip.x,target.y-leg.hip.y)>.946)return;const solved=ik(leg.hip,target,.475,.47,1);leg.knee=solved.joint;leg.ankle=solved.end;leg.foot=footPoints(leg.ankle,foot.pitch,foot.toePitch);});}
  if(grounded&&p.footPlants){legs.forEach(leg=>{const lowest=Math.min(leg.foot.toe.y,leg.foot.ball.y,leg.foot.heel.y);if(lowest<.019+(leg.groundY||0)){const solved=ik(leg.hip,{x:leg.ankle.x,y:leg.ankle.y+.02+(leg.groundY||0)-lowest},.475,.47,1);leg.knee=solved.joint;leg.ankle=solved.end;leg.foot=footPoints(leg.ankle,leg.foot.pitch,leg.foot.toePitch);}});}
  if(grounded){const bottom=Math.min(...legs.flatMap(l=>[l.foot.heel.y-(l.groundY||0),l.foot.ball.y-(l.groundY||0),l.foot.toe.y-(l.groundY||0),l.knee.y]))-.02;if(bottom<0){const lift=-bottom;hip.y+=lift;v.hip+=lift;for(const a of arms)for(const k of ['shoulder','elbow','wrist','hand'])a[k].y+=lift;for(const l of legs){for(const k of ['hip','knee','ankle'])l[k].y+=lift;for(const k of ['heel','ball','toe'])l.foot[k].y+=lift;}}}
@@ -1519,7 +1530,7 @@ function skeleton(p,contact){const v=pose(p),phase=jumpPhase(p),grounded=phase?!
 
 function contactLocal(p,ball,facing=1){return {x:(ball.x-p.x)*facing*1.25,y:ball.z-p.z-(ball.y-p.y)*.18};}
 function segmentDistance(p,a,b){const dx=b.x-a.x,dy=b.y-a.y,d=dx*dx+dy*dy,t=d?clamp(((p.x-a.x)*dx+(p.y-a.y)*dy)/d,0,1):0;return Math.hypot(p.x-a.x-dx*t,p.y-a.y-dy*t);}
-const API={contactArm,contactPoint,PLATFORM,TWO_HAND,travelTick,jumpPhase,footPoints,GAIT,segmentDistance,ACTIONS,BASE,clamp,mix,smooth,sample,start,tick,pose,skeleton,contactLocal};root.YWAnimation=API;if(typeof module!=='undefined')module.exports=API;
+const API={diveLift,contactArm,contactPoint,PLATFORM,TWO_HAND,travelTick,jumpPhase,footPoints,GAIT,segmentDistance,ACTIONS,BASE,clamp,mix,smooth,sample,start,tick,pose,skeleton,contactLocal};root.YWAnimation=API;if(typeof module!=='undefined')module.exports=API;
 })(typeof window==='undefined'?globalThis:window);
 
 ;
@@ -1579,7 +1590,7 @@ function audienceComment(m,group){
  const last=m.lastHit,point=m.lastPoint&&time-m.lastPoint.at<4?m.events.findLast(e=>e.type==='point'):null;
  if(point?.ace)return point.winner===team?'直接发球得分！':'这个发球真难接。';
  if(last?.kind==='block')return last.team===team?'这一拍封得真准！':'对面把直线封住了。';
- if(last?.kind==='dive'||last?.kind==='oneArmSave')return '哇，那球居然救起来了！';
+ if(['dive','oneArmSave','flyDive'].includes(last?.kind))return '哇，那球居然救起来了！';
  if(m.rallyContacts>=9)return '这一回合来回好几次了。';
  if(m.state==='interval')return group?'下一局继续咬住。':'换边了，还是要盯紧一传。';
  if(point)return point.winner===team?'这分拿得漂亮！':'没事，下一球接稳。';
@@ -1602,7 +1613,7 @@ const MODES={
 };
 const hasMode=mode=>typeof mode==='string'&&Object.hasOwn(MODES,mode);
 const normalize=modes=>[0,1].map(team=>hasMode(modes?.[team])?modes[team]:'adaptive');
-const PASSES=['receive','overheadDig','dive','oneArmSave'];
+const PASSES=['receive','overheadDig','dive','oneArmSave','flyDive'];
 const SETS=['set','jumpSet','quickSet','backSet'];
 const ATTACKS=['spike','tip','rollShot','backAttack','dump'];
 const isPower=kind=>kind==='spike'||kind==='backAttack';
@@ -1670,7 +1681,7 @@ function coverage(p,plan,mode,scan){
  if(!plan)return {x:side*[1.8,4.3,7][slot],y:[-2.3,2.3,0][slot]};
  const variation=mode==='balanced'?0:1,short=scan.shorts>=2;
  if(p.team===plan.p.team){
-  const support=plan.kind==='receive'||plan.kind==='dive'||plan.kind==='oneArmSave'||plan.kind==='overheadDig';
+  const support=PASSES.includes(plan.kind);
   const depth=support&&slot===1?3.35:slot===0?1.9:slot===1?4.3:6.5;
   return {x:side*depth,y:Math.max(-4.15,Math.min(4.15,plan.y*.36+flank*2.1))};
  }
@@ -1846,6 +1857,9 @@ function snapshotValid(d,roster){const finite=n=>typeof n==='number'&&Number.isF
  if(s.coaching&&!coachedRosterValid(s,teams,d.players))return false;
  if(s.timeout&&(!s.coaching||s.state!=='point'||![0,1].includes(s.timeout.team)||s.wait<0||s.wait>8))return false;
  if(Array.isArray(s.coaches)&&s.coaches.some(c=>c.timeouts!==undefined&&(!Number.isInteger(c.timeouts)||c.timeouts<0||c.timeouts>2||!finite(c.lastTimeout))))return false;
+ if(d.plan?.kind==='flyDive'&&(![1,-1].includes(d.plan.face)||!finite(d.plan.target?.x)||!finite(d.plan.target?.y)))return false;
+ if(d.players.some(p=>p?.motion?.name==='flyDive'&&![1,-1].includes(p.diveFace)||
+    p?.diveFlight&&!['x','y','targetX','targetY'].every(key=>finite(p.diveFlight[key])&&Math.abs(p.diveFlight[key])<=12)))return false;
  if(s.defensiveChase&&(!finite(s.defensiveChase.x)||!finite(s.defensiveChase.y)||!d.players.some(p=>p.id===s.defensiveChase.player)))return false;
  if(new Set(d.players.map(p=>p.id)).size!==6)return false;
  return d.players.every(p=>[0,1].includes(p.team)&&[0,1,2].includes(p.role)&&
@@ -2183,6 +2197,12 @@ function regulationResult(result,bestOf){
  return tally.every((wins,i)=>wins===result.sets[i]);
 }
 
+const RECRUIT_PRIORITIES={
+ defense:{defense:.61,agility:.17,technique:.13,endurance:.07,power:.02},
+ power:{power:.59,agility:.14,technique:.12,endurance:.09,defense:.06},
+ agility:{agility:.56,technique:.19,defense:.11,endurance:.09,power:.05},
+ technique:{technique:.55,agility:.15,defense:.14,endurance:.10,power:.06}
+};
 class Season{
  constructor(base,year=1,lineups=P.defaultLineups(base),archive=[],enrollments={},intake=[]){
   this.base=base;this.year=year;this.lineups=lineups;this.archive=archive;this.started=false;
@@ -2311,16 +2331,30 @@ class Season{
   // Rotate first choice so the same school never gets priority every year.
   for(let i=0;i<teams.length;i++){
    const team=teams[(i+year-2)%teams.length],graduates=[],recruits=[],missed=[];
-   const grades=[0,0,0];
-   for(const player of team.members)if(player.grade<3)grades[player.grade]++;
+   const grades=[0,0,0],depth=Object.fromEntries(Object.keys(P.ATTRIBUTES).map(key=>[key,0]));
+   const addProfile=(profile,weight)=>{
+    for(const key of Object.keys(depth))depth[key]+=profile[key]*weight;
+   };
+   for(const [slot,player] of team.members.entries()){
+    if(player.grade===3)continue;
+    grades[player.grade]++;
+    addProfile(P.ability(player.id,P.entryYear(player,this.enrollments),year),slot<3?1.5:1);
+   }
    lineups[team.id]=team.members.map((player,slot)=>{
     if(player.grade<3){
      if(Object.hasOwn(this.enrollments,player.id))enrollments[player.id]=this.enrollments[player.id];
      return player.id;
     }
     graduates.push(player.id);
-    const role=['power','technique','defense'][slot%3],focus=P.STYLES[team.style].lead||role;
-    const score=p=>p[focus]*.49+p[role]*.28+p.endurance*.14+p.agility*.09;
+    const role=['power','technique','defense'][slot%3];
+    const lead=P.STYLES[team.style].lead;
+    const keys=Object.keys(depth);
+    const weakness=keys.reduce((lowest,key)=>depth[key]<depth[lowest]?key:lowest,role);
+    const score=profile=>{
+     const weighted=keys.reduce((sum,key)=>sum+profile[key]*(RECRUIT_PRIORITIES[team.style]?.[key]??.20),0);
+     const teamFit=lead&&profile.type===lead?1.35:0;
+     return weighted*.66+profile[role]*.16+profile[weakness]*.18+teamFit;
+    };
     // Reserve the first vacancy for a freshman. Older candidates must fit the role and accept.
     const olderGrade=grades[1]===grades[2]?2+P.hash(team.id+year+slot)%2:grades[1]<grades[2]?2:3;
     const targetGrade=recruits.length&&P.hash(team.id+slot+year+'intake')%5!==0?olderGrade:1;
@@ -2345,6 +2379,7 @@ class Season{
     const [{id}]=pool.splice(best,1);
     recruits.push(id);
     grades[recruitGrade-1]++;
+    addProfile(P.ability(id,year-recruitGrade+1,year),slot<3?1.5:1);
     return id;
    });
    if(graduates.length)intake.push({team:team.id,graduates,recruits,missed,
@@ -2713,14 +2748,14 @@ function mount(controller){
    head.append(teamBadge(team),node('strong',null,team.name));card.append(head);
    const rating=P.strength(team).toFixed(1);
    const previous=graduation?.previousStrength;
-   card.append(node('p','market-reason','首发实力 '+(Number.isFinite(previous)?previous.toFixed(1)+' → ':'')+rating));
+   card.append(node('p','market-reason',P.STYLES[team.style].team+' · 首发实力 '+(Number.isFinite(previous)?previous.toFixed(1)+' → ':'')+rating));
    if(gradeFilter===1&&graduation?.missed?.length){
     const grades=[...new Set(graduation.missed)].map(g=>P.GRADES[g-1]).join('、');
     card.append(node('p','market-reason',grades+'邀约未成，由一年级补位'));
    }
    for(const p of players){
     const row=node('p','market-reason',p.name+' · '+(gradeFilter===0?'已毕业':
-     recruited.has(p.id)?(p.grade===1?'新生入部':'转入球队'):P.STYLES[p.profile.type].label));
+     (recruited.has(p.id)?(p.grade===1?'新生入部 · ':'转入球队 · '):'')+P.STYLES[p.profile.type].label));
     if((gradeFilter?m.roster.stars:graduation?.stars)?.includes(p.id))row.append(starMark());
     card.append(row);
    }
@@ -2780,7 +2815,7 @@ function record(stats,type,event){
   if(![0,1].includes(team))return;
   stats.last={team,kind,player};appeared(stats,player);
   if(T.ATTACKS.includes(kind))add(stats,team,player,'attacks');
-  if(kind==='dive'||kind==='oneArmSave')add(stats,team,player,'saves');
+  if(['dive','oneArmSave','flyDive'].includes(kind))add(stats,team,player,'saves');
   if(kind==='block')add(stats,team,player,'blocks');
  }else if(type==='substitution'){
   enter(stats,event.in);appeared(stats,event.out);
@@ -2837,11 +2872,11 @@ const PLATFORM=new Set(A.PLATFORM),SETS=new Set(T.SETS),ATTACKS=new Set(T.ATTACK
 const NET_MARGIN=.48,BLOCK_MARGIN=.16;
 const ownHalf=(side,x)=>side*x>=-1e-8;
 const attackFace=(side,kind)=>kind==='backSet'?side:-side;
-const netReach=(p,kind)=>kind==='backSet'?undefined:Math.abs(p.x)*1.25-.024;
+const netReach=(p,kind)=>kind==='backSet'||kind==='flyDive'&&p.diveFace===Math.sign(p.x)?undefined:Math.abs(p.x)*1.25-.024;
 const contactShape=kind=>A.contactPoint(kind,A.skeleton({motion:{name:kind,age:A.ACTIONS[kind].contact}}));
 const contactProfiles=Object.fromEntries([...T.PASSES,...T.SETS,...T.ATTACKS,'return'].map(kind=>{
  const point=contactShape(kind),def=A.ACTIONS[kind],lead=def.jumpLead||0;
- return [kind,{offset:point.x/1.25,height:point.y+(def.jumpSpeed||0)*lead-.5*G*lead*lead}];
+ return [kind,{offset:point.x/1.25,height:point.y+(kind==='flyDive'?A.diveLift(def.contact):(def.jumpSpeed||0)*lead-.5*G*lead*lead)}];
 }));
 
 function skillsFor(id,role,profile){
@@ -2954,12 +2989,12 @@ class Match{
  emit(type,data={}){if(type==='hit'||type==='point'||type==='substitution')S.record(this.stats,type,data);this.eventSerial=(this.eventSerial||0)+1;this.events.push({id:this.eventSerial,type,time:this.time,...data});if(this.events.length>500)this.events.shift();}
  action(p,name,age=0){if(p.motion?.name!==name){A.start(p,name,age);this.emit('motion',{player:p.id,name});}}
  jump(p,speed){if(p.z>.001||p.jv>0)return;p.jv=speed;p.jumpInfo={name:p.motion.name,speed,age:p.motion.age};p.vx=p.motion.name==='block'?0:clamp(p.vx,-.7,.7);p.vy=p.motion.name==='block'?0:clamp(p.vy,-.5,.5);p.footPlants=[null,null];p.takeoff={x:p.x,y:p.y};if(this.coaching)C.drain(p,2.1+(p.motion.name==='block'?.45:0));this.emit('jump',{player:p.id,name:p.motion.name});}
- locked(p){return ['dive','oneArmSave','getup'].includes(p.motion.name)&&p.motion.age<A.ACTIONS[p.motion.name].duration;}
+ locked(p){return ['dive','oneArmSave','flyDive','getup'].includes(p.motion.name)&&p.motion.age<A.ACTIONS[p.motion.name].duration;}
  recoveryTime(p){if(p.z>0||p.jv>0)return (p.jv+Math.sqrt(p.jv*p.jv+2*G*p.z))/G+.2;if(this.locked(p))return A.ACTIONS[p.motion.name].duration-p.motion.age;if(p.motion.name==='land')return Math.max(0,.32-p.motion.age);return 0;}
  rallyFatigue(){return clamp((this.rallyContacts-8)*.015,0,.34);}
  reachTime(p,dest){const dx=dest.x-p.x,dy=dest.y-p.y,d=Math.hypot(dx,dy),toward=d?(p.vx*dx+p.vy*dy)/d:0,turn=Math.max(0,-toward)/24;return this.recoveryTime(p)+d/(p.speed*C.pace(p)*(1-this.rallyFatigue()*.45))+turn+Math.max(0,p.speed-toward)/90;}
  stepLoose(dt){if(E.looseStep(this.looseBall,dt))this.emit('bounce',{speed:Math.abs(this.looseBall.vz),position:{x:this.looseBall.x,y:this.looseBall.y}});}
- move(p,x,y,dt,speed=p.speed){if(p.z>0||p.jv>0){p.x+=p.vx*dt;p.y+=p.vy*dt;p.moveSpeed=Math.hypot(p.vx,p.vy);return;}if(p.motion.name==='land'&&p.motion.age<.18){p.vx*=Math.exp(-dt*20);p.vy*=Math.exp(-dt*20);p.x+=p.vx*dt;p.y+=p.vy*dt;p.moveSpeed=Math.hypot(p.vx,p.vy);return;}const dx=x-p.x,dy=y-p.y,d=Math.hypot(dx,dy),v=Math.min(speed,Math.sqrt(2*24*d));let tx=d>.01?dx/d*v:0,ty=d>.01?dy/d*v:0;const accel=24*dt;for(const [key,target]of [['vx',tx],['vy',ty]])p[key]+=clamp(target-p[key],-accel,accel);if(p.z>0){p.vx*=Math.exp(-dt*6);p.vy*=Math.exp(-dt*6);}p.x+=p.vx*dt;p.y+=p.vy*dt;p.moveSpeed=Math.hypot(p.vx,p.vy);if(p.z===0&&A.ACTIONS[p.motion.name]?.loop&&p.moveSpeed>1.7&&(d<.5||(dx*p.vx+dy*p.vy)<-.7))this.action(p,'brake');}
+ move(p,x,y,dt,speed=p.speed){if(p.diveFlight)return;if(p.z>0||p.jv>0){p.x+=p.vx*dt;p.y+=p.vy*dt;p.moveSpeed=Math.hypot(p.vx,p.vy);return;}if(p.motion.name==='land'&&p.motion.age<.18){p.vx*=Math.exp(-dt*20);p.vy*=Math.exp(-dt*20);p.x+=p.vx*dt;p.y+=p.vy*dt;p.moveSpeed=Math.hypot(p.vx,p.vy);return;}const dx=x-p.x,dy=y-p.y,d=Math.hypot(dx,dy),v=Math.min(speed,Math.sqrt(2*24*d));let tx=d>.01?dx/d*v:0,ty=d>.01?dy/d*v:0;const accel=24*dt;for(const [key,target]of [['vx',tx],['vy',ty]])p[key]+=clamp(target-p[key],-accel,accel);if(p.z>0){p.vx*=Math.exp(-dt*6);p.vy*=Math.exp(-dt*6);}p.x+=p.vx*dt;p.y+=p.vy*dt;p.moveSpeed=Math.hypot(p.vx,p.vy);if(p.z===0&&A.ACTIONS[p.motion.name]?.loop&&p.moveSpeed>1.7&&(d<.5||(dx*p.vx+dy*p.vy)<-.7))this.action(p,'brake');}
  locomotion(p){const def=A.ACTIONS[p.motion.name];if((!def.loop&&p.motion.age<def.duration)||p.z>0)return;if(p.motion.name==='brake'&&p.motion.age<A.ACTIONS.brake.duration)return;let name=p.moveSpeed>.35?(Math.abs(p.vy)>Math.abs(p.vx)*1.5?'shuffle':p.moveSpeed>2.2?'run':p.vx*(-this.side(p.team))<-.4?'backpedal':'run'):'ready';if(name==='run')p.runFacing=Math.abs(p.vx)>.2?Math.sign(p.vx):-this.side(p.team);this.action(p,name);}
  launch(p,kind,target,duration,poorReception=false){let b=this.ball,profile=B.SERVES[kind],error=(T.isPower(kind)||kind==='jumpServe')?.42:kind==='tip'?.18:['serve','jumpFloat'].includes(kind)?.3:.14;error=(profile?.aimError||error)*(1.1-(p.skills?.control||.85)*.25)*(1+(100-C.energy(p))*.004)*(this.roster.profiled?1.31-(p.skills.control-.75)*1.27:1);
  if(this.coaching)C.drain(p,T.isPower(kind)?1.95:kind==='dive'||kind==='oneArmSave'?1.7:.8);
@@ -2967,7 +3002,7 @@ class Match{
   if(poorReception)this.rallyService.scrambled=true;
   else this.rallyService.received=true;
  }
- p.contact=A.contactLocal(p,b,attackFace(this.side(p.team),kind));p.contactTime=this.simTime;const s=A.skeleton({...p,netLimit:netReach(p,kind)},p.contact),arm=s.arms[A.contactArm(kind)],hand=arm.hand;this.lastHit={at:this.simTime,speed:Math.hypot(b.vx,b.vy,b.vz)*3.6,height:b.z,kind,player:p.id,team:p.team,position:{x:b.x,y:b.y,z:b.z},contactError:PLATFORM.has(kind)?A.segmentDistance(p.contact,arm.elbow,hand):Math.hypot(hand.x-p.contact.x,hand.y-p.contact.y)};this.hitCount++;this.rallyContacts++;this.emit('hit',this.lastHit);this.plan=null;
+ p.contact=A.contactLocal(p,b,kind==='flyDive'?p.diveFace:attackFace(this.side(p.team),kind));p.contactTime=this.simTime;const s=A.skeleton({...p,netLimit:netReach(p,kind)},p.contact),arm=s.arms[A.contactArm(kind)],hand=arm.hand;this.lastHit={at:this.simTime,speed:Math.hypot(b.vx,b.vy,b.vz)*3.6,height:b.z,kind,player:p.id,team:p.team,position:{x:b.x,y:b.y,z:b.z},contactError:PLATFORM.has(kind)?A.segmentDistance(p.contact,arm.elbow,hand):Math.hypot(hand.x-p.contact.x,hand.y-p.contact.y)};this.hitCount++;this.rallyContacts++;this.emit('hit',this.lastHit);this.plan=null;
  this.planNext();}
  prepareServe(dt){const p=this.serverPlayer(),def=A.ACTIONS[this.serveStyle],face=-this.side(this.server);this.players.filter(q=>q!==p).forEach(q=>{this.move(q,q.tx,q.ty,dt);this.locomotion(q);});
  if(!this.servePhase){this.move(p,p.tx,p.ty,dt,3.8);this.locomotion(p);if(Math.hypot(p.x-p.tx,p.y-p.ty)<.09&&this.wait<=def.contact+.25){this.action(p,this.serveStyle);this.looseBall=null;this.servePhase={t:0,tossed:false,startX:p.x,startY:p.y,approach:this.serveStyle==='jumpServe'?.9:this.serveStyle==='jumpFloat'?.45:this.serveStyle==='underhandServe'?.08:.12};p.vx=p.vy=0;this.wait=def.contact;}}
@@ -3030,13 +3065,42 @@ class Match{
   return {p:best.p,kind,...dest,age:0,react:(T.isPower(this.lastHit?.kind)?(this.roster.profiled?Math.min(.073,best.reaction):.065):
     this.roster.profiled?best.reaction:best.p.skills?.reaction??.12)+fastRead*.52,jumped:false};
  }
+ flyDivePlan(team,landing){
+  const def=A.ACTIONS.flyDive,dest=this.predict(contactProfiles.flyDive.height),side=this.side(team);
+  if(!dest||!ownHalf(side,dest.x)||Math.abs(dest.y)>6.05||Math.abs(dest.x)>11.7||
+     Math.abs(landing.y)>6.5||Math.abs(landing.x)>12)return null;
+  const candidates=this.players.filter(p=>p.team===team&&p.id!==this.lastPlayer).flatMap(p=>{
+   if(this.recoveryTime(p)>Math.max(0,dest.t-def.contact)||C.energy(p)<9)return [];
+   const face=Math.abs(dest.x-p.x)>.25?Math.sign(dest.x-p.x):attackFace(side,'flyDive');
+   const x=dest.x-face*contactProfiles.flyDive.offset;
+   if(x*side<NET_MARGIN||Math.abs(x)>11.7)return [];
+   const target={x,y:dest.y},distance=Math.hypot(x-p.x,dest.y-p.y);
+   const flight=1.04+.47*C.energy(p)/100+(p.skills.defense-65)*.013;
+   const reaction=p.skills.reaction;
+   const time=this.reachTime(p,target)-flight/(p.speed*C.pace(p))+reaction;
+   if(dest.t<.16||time>dest.t+.10||distance<.73)return [];
+   return [{p,face,target,time,age:0,react:reaction,kind:'flyDive',...dest,jumped:false}];
+  });
+  return candidates.sort((a,b)=>a.time-b.time)[0]||null;
+ }
+ advanceDive(p){
+  const flight=p.diveFlight,age=p.motion.age,contact=A.ACTIONS.flyDive.contact;
+  const u=Math.min(1,age/contact),slide=.22*A.smooth(clamp((age-contact)/.25,0,1));
+  const progress=u*(1.22-.22*u)+slide;
+  const side=this.side(p.team);
+  p.x=side*clamp(side*A.mix(flight.x,flight.targetX,progress),NET_MARGIN,11.7);
+  p.y=clamp(A.mix(flight.y,flight.targetY,progress),-6.1,6.1);
+  p.z=A.diveLift(age);
+  if(age>=.55){p.diveFlight=null;p.vx=0;p.vy=0;}
+ }
  planNext(){
   this.plan=null;
   this.defensiveChase=null;
   const landing=this.predict(.105);
   if(!landing)return;
   const kind=this.lastHit?.kind,setup=this.touch<3&&(SETS.has(kind)||T.PASSES.includes(kind));
-  if(!setup&&(Math.abs(landing.x)>9.16||Math.abs(landing.y)>4.66)){
+  const ownDeflection=kind==='block'&&ownHalf(this.side(this.possession),landing.x);
+  if(!setup&&!ownDeflection&&(Math.abs(landing.x)>9.16||Math.abs(landing.y)>4.66)){
    this.message='判断出界 · 放球';
    return;
   }
@@ -3057,6 +3121,15 @@ class Match{
     reason:kind===play.actions[0]?play.reason:'首选触球点来不及到位，改用可接到的动作'};
    return;
   }
+  if(this.roster.profiled){
+   const dive=this.flyDivePlan(team,landing);
+   if(dive){
+    this.plan={...dive,scan};this.assignSupport(this.plan);
+    this.decisions[team]={kind:dive.kind,player:dive.p.id,reason:'常规垫球来不及，飞扑争取触球'};
+    this.message='追球 · 准备飞扑';
+    return;
+   }
+  }
   if(this.roster.profiled&&(team!==this.possession||this.rallyService?.scrambled&&!this.rallyService.received)){
    const pursuer=this.players.filter(p=>p.team===team&&p.id!==this.lastPlayer).sort((a,b)=>this.reachTime(a,landing)-this.reachTime(b,landing))[0];
    this.defensiveChase={player:pursuer.id,x:landing.x,y:landing.y};
@@ -3065,7 +3138,7 @@ class Match{
   this.decisions[team]={kind:null,player:this.defensiveChase?.player??null,reason:'最近的球员继续追赶落点'};
  }
  contactFor(plan,ball=this.ball){
-  const p=plan.p,side=this.side(p.team),aim=A.contactLocal(p,ball,attackFace(side,plan.kind));
+  const p=plan.p,side=this.side(p.team),aim=A.contactLocal(p,ball,plan.face??attackFace(side,plan.kind));
   if(!ownHalf(side,ball.x)||p.motion.name!==plan.kind||A.ACTIONS[plan.kind].jumpSpeed&&p.z<.12)
    return {error:Infinity,depth:Infinity,aim};
   const rig=A.skeleton({...p,netLimit:netReach(p,plan.kind)},aim);
@@ -3079,6 +3152,17 @@ class Match{
   if(!contactProfiles[plan.kind]){this.plan=null;this.planNext();return this.plan;}
   plan.age+=dt;plan.t-=dt;
   const {kind}=plan,def=A.ACTIONS[kind],team=plan.p.team;
+  if(kind==='flyDive'){
+   const p=plan.p,remaining=Math.hypot(p.x-plan.target.x,p.y-plan.target.y);
+   if(!p.diveFlight&&p.motion.name!==kind&&plan.t<=def.contact&&plan.t>=0&&!this.locked(p)){
+    const distance=Math.max(.01,remaining),reach=Math.min(distance,1.14+.49*C.energy(p)/100);
+    p.diveFace=plan.face;
+    p.diveFlight={x:p.x,y:p.y,targetX:A.mix(p.x,plan.target.x,reach/distance),targetY:A.mix(p.y,plan.target.y,reach/distance)};
+    this.action(p,kind,Math.max(0,def.contact-plan.t));
+    C.drain(p,2.25);
+   }
+   return plan;
+  }
   if(!ownHalf(this.side(team),plan.x)){this.plan=null;return null;}
   if(plan.t>.20&&!plan.jumped&&(plan.age-(plan.lastPredict||0))>.10){
    const estimate=this.predict(plan.z);
@@ -3223,7 +3307,7 @@ class Match{
    const support=this.plan?.support;
    const outlet=support?partners.find(q=>support[q.id]&&Math.abs(support[q.id].x)<4):null;
    const setter=this.roster.profiled&&outlet?outlet:preferred;
-   const low=kind==='dive'||kind==='oneArmSave';
+   const low=['dive','oneArmSave','flyDive'].includes(kind);
    const serve=this.rallyService;
    const speed=this.lastHit?.speed||0;
    if(this.roster.profiled&&serve&&!serve.received&&!serve.scrambled&&
@@ -3267,11 +3351,11 @@ class Match{
    if(this.coachExits.length)this.coachExits=this.coachExits.filter(p=>this.simTime-p.at<1.45);
   }
   this.players.forEach((p,i)=>{
-   p.facing=['run','brake'].includes(p.motion.name)?p.runFacing||-this.side(p.team):attackFace(this.side(p.team),p.motion.name);
+   p.facing=p.motion.name==='flyDive'?p.diveFace:['run','brake'].includes(p.motion.name)?p.runFacing||-this.side(p.team):attackFace(this.side(p.team),p.motion.name);
    A.travelTick(p,previous[i].id===p.id?previous[i]:p,dt);
   });
  }
- simulate(dt=DT){this.simTime+=dt;this.players.forEach(p=>{A.tick(p,dt);if(p.z>0||p.jv>0){if(['point','interval','finished'].includes(this.state)){p.x+=p.vx*dt;p.y+=p.vy*dt;}p.z+=p.jv*dt-.5*G*dt*dt;p.jv-=G*dt;if(p.z<=0){const from=A.pose({...p,z:.001,jv:Math.min(p.jv,-.01)});p.z=0;p.jv=0;this.action(p,'land');p.motion.from=from;p.motion.blendAge=0;this.emit('land',{player:p.id});}}});this.stepLoose(dt);if(this.state==='finished')return;if(this.started&&!this.timeout)this.time+=dt;
+ simulate(dt=DT){this.simTime+=dt;this.players.forEach(p=>{A.tick(p,dt);if(p.diveFlight){this.advanceDive(p);return;}if(p.z>0||p.jv>0){if(['point','interval','finished'].includes(this.state)){p.x+=p.vx*dt;p.y+=p.vy*dt;}p.z+=p.jv*dt-.5*G*dt*dt;p.jv-=G*dt;if(p.z<=0){const from=A.pose({...p,z:.001,jv:Math.min(p.jv,-.01)});p.z=0;p.jv=0;this.action(p,'land');p.motion.from=from;p.motion.blendAge=0;this.emit('land',{player:p.id});}}});this.stepLoose(dt);if(this.state==='finished')return;if(this.started&&!this.timeout)this.time+=dt;
  if(this.state!=='rally'){this.wait-=dt;if(this.state==='prepare'){this.prepareServe(dt);return;}this.players.forEach(p=>{if(p.motion.name==='celebrate'&&p.motion.age<A.ACTIONS.celebrate.duration)return;this.locomotion(p);});if(this.wait<=0){
   if(this.timeout)this.timeout=null;
   else if(this.coaching&&this.state==='point'){
@@ -3296,7 +3380,7 @@ class Match{
   if(plan?.scan&&tactic!=='balanced')
    ({x,y}=T.coverage(p,plan,tactic,plan.scan[p.team]));
   if(plan?.p===p&&plan.age>plan.react){
-   ({x,y}=this.stance(plan.kind,plan,p.team));
+   ({x,y}=plan.target??this.stance(plan.kind,plan,p.team));
    if(['dive','oneArmSave'].includes(p.motion.name)&&Math.hypot(p.x-x,p.y-y)<.35)speed=Math.min(speed,3.3);
   }else if(!plan&&chase?.player===p.id){
    const target=this.stance('dive',chase,p.team);
@@ -3329,7 +3413,7 @@ class Match{
    else y=clamp(plan.y*.36+(p.role===1?2.1:-2.1),-4.15,4.15);
   }
   if(p.blockedRally&&this.lastHit&&!ATTACKS.has(this.lastHit.kind)&&!SETS.has(this.lastHit.kind))p.blockedRally=0;
-  x=side*clamp(side*x,margin,11);y=clamp(y,-5.6,5.6);
+  x=side*clamp(side*x,margin,plan?.kind==='flyDive'?11.7:11);y=clamp(y,plan?.kind==='flyDive'?-6.1:-5.6,plan?.kind==='flyDive'?6.1:5.6);
   if(this.locked(p)&&plan?.p!==p&&chase?.player!==p.id)x=p.x,y=p.y;
   this.move(p,x,y,dt,speed);
   this.holdHalf(p,margin);
@@ -3557,7 +3641,7 @@ class Renderer{
  g.save();g.globalAlpha=.23/(1+p.z*.4);g.fillStyle='#142b36';g.beginPath();
  g.ellipse(ground.x,ground.y,19+p.z*4,4.2,0,0,Math.PI*2);g.fill();g.restore();
  const attackFace=-m.side(p.team);
- const face=['run','brake'].includes(p.motion?.name)?p.runFacing||attackFace:p.motion?.name==='backSet'?-attackFace:attackFace;
+ const face=p.motion?.name==='flyDive'?p.diveFace:['run','brake'].includes(p.motion?.name)?p.runFacing||attackFace:p.motion?.name==='backSet'?-attackFace:attackFace;
  const def=YWAnimation.ACTIONS[p.motion?.name];
  const lastContact=p.contact&&m.lastHit?.player===p.id&&Math.abs(p.motion.age-(def?.contact||0))<.15;
  const target=m.plan?.p===p&&m.plan.kind===p.motion.name?m.plan:lastContact?m.lastHit.position:null;
@@ -3727,7 +3811,7 @@ root.YWCeremony={make};
 (function(root){
 const PLAYABLE=new Set(['hit','point','setWon','finished','bounce','land']);
 const POWER=new Set(['spike','backAttack']);
-const PASS=new Set(['receive','overheadDig','dive','oneArmSave','return']);
+const PASS=new Set(['receive','overheadDig','dive','oneArmSave','flyDive','return']);
 const SOFT=new Set(['set','jumpSet','quickSet','backSet','tip','dump']);
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
 function make(){
@@ -4423,6 +4507,7 @@ window.demo={get match(){return match},renderer,setPause,get paused(){return pau
 (function(){
 const A=YWAnimation,$=id=>document.getElementById(id),dialog=$('motionLab'),canvas=$('motionCanvas'),schools=YWProfiles.expand(ROSTER),r=new Renderer(canvas,schools);let name='spike',playerId='chn_01_01',t=0,playing=true,rate=.5,face=1,path=false,previous=0,travelClock=0;
 const notes={
+flyDive:'判断落点后蹬地前扑，伸单臂托球，再用手和腿缓冲起身。',
 overheadDig:'面对较高的来球，先屈肘缓冲，再把球拨向队友可接的高度。',
 quickSet:'手腕快速送出低弧线传球，缩短攻手等待和对方布置拦网的时间。',
 backSet:'先到球下，上身微展，最后用指尖把球向身后送出。',
@@ -4436,7 +4521,7 @@ const STEP_MAP={run:[[0,'腾空换腿'],[A.GAIT.duration*.12,'支撑收腿'],[A.
 function buildSteps(){const def=A.ACTIONS[name],takeoff=def.jumpSpeed?def.contact-def.jumpLead:0,flight=def.jumpSpeed?2*def.jumpSpeed/9.81:0,jumpSteps=def.jumpSpeed?[[Math.max(0,takeoff-.13),'蹬地伸腿'],[takeoff+.1,'伸腿上升'],[takeoff+def.jumpSpeed/9.81,'腾空高点'],[def.contact,'触球'],[takeoff+flight-.04,'准备落地'],[takeoff+flight+.13,'屈膝缓冲']]:null,steps=jumpSteps||STEP_MAP[name]||[[0,'准备'],[def.duration*.25,'起势'],[def.contact||def.duration*.5,def.contact?'触球':'动作'],[def.duration*.75,'恢复'],[def.duration*.96,'结束']];$('motionSteps').innerHTML='';for(const [age,label]of steps){const btn=document.createElement('button');btn.textContent=label;btn.onclick=()=>{t=age;playing=false;$('motionPlay').textContent='继续回放';render();};$('motionSteps').append(btn);}}
 for(const [key,def]of Object.entries(A.ACTIONS)){if(def.sideline)continue;let o=document.createElement('option');o.value=key;o.textContent=def.label;$('motionAction').append(o);}$('motionAction').value=name;for(const p of Object.values(ROSTER.players)){let o=document.createElement('option');o.value=p.id;o.textContent=schools.players[p.id].name+' · '+p.roleLabel;$('motionPlayer').append(o);}
 function reset(){t=0;travelClock=0;playing=true;buildSteps();$('motionPlay').textContent='暂停回放';$('motionNote').textContent=notes[name]||'观察重心转移、引臂、触球与随挥的连续衔接。';}$('motionBtn').onclick=()=>{reset();dialog.showModal();};$('closeMotion').onclick=()=>dialog.close();$('motionAction').onchange=()=>{name=$('motionAction').value;reset();};$('motionPlayer').onchange=()=>{playerId=$('motionPlayer').value;$('motionOriginal').src='assets/players/players/'+playerId+'.png';};$('motionCompare').onclick=()=>{$('motionOriginalPane').hidden=!$('motionOriginalPane').hidden;$('motionOriginal').src='assets/players/players/'+playerId+'.png';};$('motionPlay').onclick=()=>{playing=!playing;$('motionPlay').textContent=playing?'暂停回放':'继续回放';};$('motionStep').onclick=()=>{playing=false;t=Math.min(A.ACTIONS[name].duration,t+1/60);$('motionPlay').textContent='继续回放';};$('motionRate').onclick=()=>{rate=rate===.5?.25:rate===.25?1:.5;$('motionRate').textContent=rate+'× 慢放';};$('motionSeek').oninput=()=>{playing=false;t=+$('motionSeek').value/1000*A.ACTIONS[name].duration;$('motionPlay').textContent='继续回放';};$('motionMirror').onclick=()=>{face*=-1;};$('motionPath').onclick=()=>{path=!path;$('motionPath').textContent=path?'隐藏轨迹':'手部轨迹';};
-function air(def,age){if(!def.jumpSpeed)return 0;let u=age-(def.contact-def.jumpLead);return u<0?0:Math.max(0,def.jumpSpeed*u-.5*9.81*u*u);}
+function air(def,age){if(def===A.ACTIONS.flyDive)return A.diveLift(age);if(!def.jumpSpeed)return 0;let u=age-(def.contact-def.jumpLead);return u<0?0:Math.max(0,def.jumpSpeed*u-.5*9.81*u*u);}
 function render(){const def=A.ACTIONS[name],w=900,h=Math.round(900*canvas.clientHeight/canvas.clientWidth),dpr=Math.min(devicePixelRatio||1,2);if(canvas.width!==w*dpr||canvas.height!==h*dpr){canvas.width=w*dpr;canvas.height=h*dpr;}const g=r.ctx;g.setTransform(dpr,0,0,dpr,0,0);g.clearRect(0,0,w,h);let grad=g.createLinearGradient(0,0,0,h);grad.addColorStop(0,'#102431');grad.addColorStop(1,'#203b45');g.fillStyle=grad;g.fillRect(0,0,w,h);g.strokeStyle='#52737a66';g.lineWidth=1;g.beginPath();g.moveTo(30,h-35);g.lineTo(870,h-35);g.stroke();if(name==='run'){g.strokeStyle='#72979d77';const shift=(travelClock/A.GAIT.duration*A.GAIT.stride*69*Math.min(2,(h-70)/(2.6*69)))%110;g.beginPath();for(let x=0;x<1000;x+=110){g.moveTo(x-shift,h-28);g.lineTo(x-shift-16,h-14);}g.stroke();}let scale=Math.min(2,(h-70)/(4.05*69)),origin={x:390,y:h-35},p={id:playerId,z:air(def,t),motion:{name,age:t},stride:t/def.duration*Math.PI*2,moveSpeed:def.locomotion?4.8:0};const team=YWIdentity.kit(schools.teams.find(a=>a.id===schools.players[playerId].teamId),false);
  g.save();g.globalAlpha=.3;g.fillStyle='#071c25';g.beginPath();g.ellipse(origin.x,origin.y+3,34+p.z*9,6,0,0,7);g.fill();g.restore();r.avatar(p,team,{x:origin.x,y:origin.y-p.z*69*scale},face,null,scale);
  if(path){g.strokeStyle='#a7efce99';g.lineWidth=1.5;g.beginPath();for(let i=0;i<=60;i++){let age=Math.max(0,t-.45)+i/60*Math.min(t,.45),rig=A.skeleton({...p,motion:{name,age}}),hand=rig.arms[1].hand,x=origin.x+face*hand.x*69*scale,y=origin.y-(hand.y+air(def,age))*69*scale;i?g.lineTo(x,y):g.moveTo(x,y);}g.stroke();}
