@@ -14,5 +14,4 @@ Characters, venues and team identities remain the user-supplied handoff assets. 
 
 ## Indoor court audio
 
-- speedygonzo, [Footsteps_sneakers on wood.wav](https://freesound.org/people/speedygonzo/sounds/235718/), CC0 1.0. Edited into short sneaker steps, scuffs and landings.
-- Joao_Janz, [Wood Floor Rubber Shoe Footstep 1_11](https://freesound.org/people/Joao_Janz/sounds/503911/), CC0 1.0. Edited into a soft rubber sole step.
+- speedygonzo, [Footsteps_sneakers on wood.wav](https://freesound.org/people/speedygonzo/sounds/235718/), CC0 1.0. Edited into two brief sneaker landing sounds.
