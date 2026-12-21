@@ -14,5 +14,5 @@ Characters, venues and team identities remain the user-supplied handoff assets. 
 
 ## Indoor court audio
 
-- tvilgiat, [Footsteps in Gym](https://freesound.org/people/tvilgiat/sounds/472673/), CC0 1.0. Edited into individual footsteps and landings.
-- Rinus_Marais, [Volleyball ambience](https://freesound.org/people/Rinus_Marais/sounds/655469/), CC0 1.0. Edited into isolated sneaker squeaks for braking.
+- speedygonzo, [Footsteps_sneakers on wood.wav](https://freesound.org/people/speedygonzo/sounds/235718/), CC0 1.0. Edited into short sneaker steps, scuffs and landings.
+- Joao_Janz, [Wood Floor Rubber Shoe Footstep 1_11](https://freesound.org/people/Joao_Janz/sounds/503911/), CC0 1.0. Edited into a soft rubber sole step.
