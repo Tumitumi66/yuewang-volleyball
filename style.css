@@ -427,3 +427,13 @@
  .matchup-team .club-crest{width:23px;height:26px;min-width:23px;font-size:12px}
  .comparison-row{gap:6px;grid-template-columns:minmax(0,1fr) 58px minmax(0,1fr)}
 }
+
+#league .team-overview{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px;margin:8px 0 12px;}
+#league .team-overview-stat{background:var(--league-tint);padding:8px;border-radius:6px;display:grid;gap:4px;}
+#league .team-overview-stat small{color:var(--league-muted);font-size:11px;}
+#league .team-overview-stat strong{font-size:18px;color:var(--league-ink);font-variant-numeric:tabular-nums;}
+#league .team-ability-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;margin-bottom:14px;}
+#league .team-ability{display:grid;gap:5px;font-size:11px;font-weight:700;}
+#league .team-ability progress{width:100%;height:7px;accent-color:#397451;}
+#league .market-skill{color:#9b5b27;font-weight:700;}
+@media(max-width:550px){#league .team-overview-stat{padding:5px;}#league .team-overview-stat strong{font-size:14px;}#league .team-ability-grid{gap:4px;}}
