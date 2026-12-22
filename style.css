@@ -24,7 +24,7 @@
 .fitness-team h2{font-size:12px;line-height:1.2;font-weight:700;color:#e0ebef;margin:0 0 6px;display:flex;align-items:center;gap:6px}
 .fitness-team h2::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--team-accent,#8ec9bc)}
 .fitness-team:last-child h2{justify-content:flex-end}
-.fitness-roster{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:7px}
+.fitness-roster{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}
 .fitness-player{display:grid;grid-template-columns:max-content minmax(14px,1fr) max-content;gap:5px;align-items:center;min-width:0;font-size:11px;color:#e4edf2;font-variant-numeric:tabular-nums;--energy:#8eddaf}
 .fitness-player small{font-size:10px;color:#b9ccd7}
 .fitness-player[data-zone=tired]{--energy:#f7c777}
@@ -298,9 +298,9 @@
  .fitness-hud{margin:0;padding:4px 7px;gap:10px}
  .fitness-team h2{font-size:10px;margin:0 0 2px}
  .fitness-roster{gap:5px}
- .fitness-player{grid-template-columns:1fr max-content;gap:2px;font-size:9px}
+ .fitness-player{grid-template-columns:max-content minmax(7px,1fr) max-content;gap:3px;font-size:9px}
  .fitness-player small{font-size:9px}
- .fitness-player progress{grid-column:1/-1;grid-row:2;height:4px}
+ .fitness-player progress{grid-column:auto;grid-row:auto;height:4px}
  .watch-stage .arena{height:auto;min-height:0;border-radius:7px}
  .arena-top,.arena-bottom{left:7px;right:7px;font-size:9px}
  .arena-top{top:5px}
@@ -331,8 +331,11 @@
  .watch-stage{min-height:220px;grid-template-rows:auto auto auto minmax(78px,1fr) auto;gap:3px}
  .watch-stage>header{height:30px}
  #leagueBtn{min-height:26px}
- .fitness-team h2{margin:0 0 2px}
- .fitness-roster{gap:3px}
+ .fitness-team{display:grid;grid-template-columns:max-content minmax(0,1fr);align-items:center;gap:6px}
+ .fitness-team h2{margin:0}
+ .fitness-team:last-child h2{grid-column:2;grid-row:1}
+ .fitness-team:last-child{grid-template-columns:minmax(0,1fr) max-content}
+ .fitness-team:last-child .fitness-roster{grid-column:1;grid-row:1}
 }
 
 /* School league pages */

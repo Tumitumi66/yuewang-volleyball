@@ -1774,7 +1774,7 @@ function bench(match,team){
  return reserves(match.teams[team]).map(({id})=>({id,stamina:100}));
 }
 function station(side,slot){
- return {x:side*(slot<0?3.25:4.35+slot*.91),y:-6.65};
+ return {x:side*(slot<0?3.75:4.95+slot*.93),y:-6.65};
 }
 const energy=p=>Number.isFinite(p.stamina)?clamp(p.stamina,0,100):100;
 const portion=p=>energy(p)/100;
@@ -1960,8 +1960,11 @@ function coachedRosterValid(state,teams,players,count){
    ['at','until','nextReview','nextSub','changes'].every(key=>Number.isFinite(coach[key]));
  });
 }
-function snapshotValid(d,roster){const finite=n=>typeof n==='number'&&Number.isFinite(n);if(d?.schema!==2||!Array.isArray(d.teams)||d.teams.length!==2||d.teams[0]===d.teams[1]||!d.teams.every(id=>roster.teams.some(t=>t.id===id)))return false;const s=d.state;if(!s||!['prepare','rally','point','interval','finished'].includes(s.state)||!finite(s.simTime)||!finite(s.seed)||!finite(d.rng)||!Array.isArray(d.players)||![6,10].includes(d.players.length)||!s.ball||!['x','y','z','vx','vy','vz'].every(k=>finite(s.ball[k])))return false;if(![s.score,s.sets,s.servers].every(a=>Array.isArray(a)&&a.length===2&&a.every(n=>Number.isInteger(n)&&n>=0&&n<10000)))return false;if(!['quick','started','sideFlip'].every(k=>typeof s[k]==='boolean')||![0,1].includes(s.server)||![0,1].includes(s.homeTeam)||!Array.isArray(s.events)||s.events.length>500||!Array.isArray(s.history)||!finite(s.wait)||!finite(s.time))return false;if(s.bestOf!==undefined&&(![3,5].includes(s.bestOf)||s.quick&&s.bestOf!==3))return false;if(s.state==='finished'&&!resultValid(s.result))return false;const ballValid=b=>b&&['x','y','z','vx','vy','vz'].every(k=>finite(b[k])&&Math.abs(b[k])<1000);if(s.looseBall&&!ballValid(s.looseBall))return false;if(d.plan&&(!['x','y','z','t','age','react'].every(k=>finite(d.plan[k]))||typeof d.plan.kind!=='string'))return false;const teams=d.teams.map(id=>roster.teams.find(t=>t.id===id));
+function snapshotValid(d,roster){const finite=n=>typeof n==='number'&&Number.isFinite(n);if(d?.schema!==2||!Array.isArray(d.teams)||d.teams.length!==2||d.teams[0]===d.teams[1]||!d.teams.every(id=>roster.teams.some(t=>t.id===id)))return false;const s=d.state;if(!s||!['prepare','rally','point','interval','finished'].includes(s.state)||!finite(s.simTime)||!finite(s.seed)||!finite(d.rng)||!Array.isArray(d.players)||![6,10].includes(d.players.length)||!s.ball||!['x','y','z','vx','vy','vz'].every(k=>finite(s.ball[k])))return false;if(![s.score,s.sets,s.servers].every(a=>Array.isArray(a)&&a.length===2&&a.every(n=>Number.isInteger(n)&&n>=0&&n<10000)))return false;if(!['quick','started','sideFlip'].every(k=>typeof s[k]==='boolean')||![0,1].includes(s.server)||![0,1].includes(s.homeTeam)||!Array.isArray(s.events)||s.events.length>500||!Array.isArray(s.history)||!finite(s.wait)||!finite(s.time))return false;if(s.bestOf!==undefined&&(![3,5].includes(s.bestOf)||s.quick&&s.bestOf!==3))return false;if(s.state==='finished'&&!resultValid(s.result))return false;const ballValid=b=>b&&['x','y','z','vx','vy','vz'].every(k=>finite(b[k])&&Math.abs(b[k])<1000);if(s.looseBall&&!ballValid(s.looseBall))return false;if(d.plan&&(!['x','y','z','t','age','react'].every(k=>finite(d.plan[k]))||typeof d.plan.kind!=='string'))return false;let teams=d.teams.map(id=>roster.teams.find(t=>t.id===id));
  const count=d.players.length/2;
+ if(count===5&&roster.profiled&&teams.every(t=>t.playerIds.length===3&&t.pastMembers?.length===3)){
+  teams=teams.map(t=>{const members=[...t.members,...t.pastMembers];return {...t,members,playerIds:members.slice(0,count).map(p=>p.id)};});
+ }
  if(teams.some(t=>t.playerIds.length!==count)&&!(roster.profiled&&count===3&&teams.every(t=>t.playerIds.length===5)))return false;
  if(s.servers.some(slot=>slot>=count))return false;
  if(s.playoff!==undefined&&typeof s.playoff!=='boolean')return false;
@@ -2066,7 +2069,7 @@ const STYLES={
 const ATTRIBUTES={power:'力量',agility:'敏捷',defense:'防守',technique:'技术',endurance:'耐力'};
 const NEWCOMER_POOL=120;
 const GRADES=['一年级','二年级','三年级'];
-const STAR_RATING=81, STAR_LIMIT=4, STARTER_COUNT=5, SQUAD_SIZE=10;
+const STAR_RATING=81, STAR_LIMIT=4, STARTER_COUNT=3, SQUAD_SIZE=7, EXPANDED_SQUAD_SIZE=10;
 const SPECIALS={
  power:{name:'重炮扣球',cost:26,description:'加快重扣球速'},
  agility:{name:'闪电移动',cost:22,description:'短时间加快追球脚步与反应'},
@@ -2125,7 +2128,7 @@ function expand(raw){
   playerIds:artIds.map((_,i)=>id+'_0'+(i+1))
  }))].map((club,i)=>{
   const crest=I.CRESTS[club.id];
-  const ids=Array.from({length:SQUAD_SIZE},(_,slot)=>club.id+'_'+String(slot+1).padStart(2,'0'));
+  const ids=Array.from({length:EXPANDED_SQUAD_SIZE},(_,slot)=>club.id+'_'+String(slot+1).padStart(2,'0'));
   for(const [slot,id] of ids.entries()){
    const original=raw.players[club.playerIds[slot%3]];
    players[id]={...original,id,artId:club.artIds?.[slot%3]||club.playerIds[slot%3],
@@ -2135,7 +2138,7 @@ function expand(raw){
   for(const id of ids)players[id].label=players[id].name;
   const school=/(?:高中?|学园)$/.test(crest.name)?crest.name:crest.name+'高中';
   return {...club,name:crest.name,fullName:school+'排球部',region:crest.region,countryName:'日本',countryCode:'JPN',crest,
-   uniform:{...club.uniform,primary:crest.color,secondary:crest.shadow},style:CLUB_STYLES[i],lineup:ids};
+   uniform:{...club.uniform,primary:crest.color,secondary:crest.shadow},style:CLUB_STYLES[i],lineup:ids.slice(0,SQUAD_SIZE)};
  });
  return {...raw,teams,players,artIds,profiled:true};
 }
@@ -2165,7 +2168,7 @@ function catalog(base,id){
 function defaultLineups(base){return Object.fromEntries(base.teams.map(t=>[t.id,[...t.lineup]]));}
 function validLineups(base,lineups,year){
  const unique=new Set();
- return !!lineups&&base.teams.every(t=>Array.isArray(lineups[t.id])&&[6,7,SQUAD_SIZE].includes(lineups[t.id].length)&&lineups[t.id].every(id=>{
+ return !!lineups&&base.teams.every(t=>Array.isArray(lineups[t.id])&&[6,SQUAD_SIZE,EXPANDED_SQUAD_SIZE].includes(lineups[t.id].length)&&lineups[t.id].every(id=>{
   const p=catalog(base,id);
   if(!p||p.first>year||unique.has(id))return false;
   unique.add(id);
@@ -2176,10 +2179,6 @@ function completeLineups(base,lineups,year){
  return Object.fromEntries(base.teams.map(t=>{
   const ids=lineups[t.id];
   const expanded=ids.length===6?[...ids,`m${year}-${t.id}`]:[...ids];
-  for(let slot=expanded.length;slot<SQUAD_SIZE;slot++){
-   const original=t.lineup[slot];
-   expanded.push(year===1&&!expanded.includes(original)?original:`x${year}-${t.id}-${String(slot+1).padStart(2,'0')}`);
-  }
   return [t.id,expanded];
  }));
 }
@@ -2188,14 +2187,16 @@ function project(base,lineups=defaultLineups(base),year=1,enrollments={}){
  lineups=completeLineups(base,lineups,year);
  const players={};
  const teams=base.teams.map(t=>{
-  const lineup=lineups[t.id],members=lineup.map((id,i)=>{
+  const lineup=lineups[t.id],cards=lineup.map((id,i)=>{
    const p=catalog(base,id);
    const player={...p,grade:clamp(year-entryYear(p,enrollments)+1,1,3),
     number:String(i+1).padStart(2,'0'),teamId:t.id,profile:ability(id,entryYear(p,enrollments),year)};
-   players[id]=player;
+   if(i<SQUAD_SIZE)players[id]=player;
    return player;
   });
-  return {...t,members,coachArt:t.artIds?.[0]||t.lineup[0],
+  // Older five-player saves keep extra IDs for historical results only.
+  const members=cards.slice(0,SQUAD_SIZE),pastMembers=cards.slice(SQUAD_SIZE);
+  return {...t,members,pastMembers,coachArt:t.artIds?.[0]||t.lineup[0],
    playbook:STYLES[t.style].mode,playerIds:lineup.slice(0,STARTER_COUNT),servingOrder:lineup.slice(0,STARTER_COUNT)};
  });
  const stars=rankPlayers(Object.values(players).filter(p=>playerRating(p)>=STAR_RATING)).slice(0,STAR_LIMIT).map(p=>p.id);
@@ -2212,7 +2213,7 @@ function strength(club){
  const stats=teamRatings(club),focus=stats[STYLES[club.style].lead||'technique'];
  return Object.values(stats).reduce((a,b)=>a+b,0)/5*.76+focus*.24;
 }
-const api={STYLES,ATTRIBUTES,GRADES,NEWCOMER_POOL,STAR_RATING,STAR_LIMIT,STARTER_COUNT,SQUAD_SIZE,SPECIALS,specialFor,completeLineups,hash,ability,legacyAbility,catalog,entryYear,expand,defaultLineups,project,validLineups,
+const api={STYLES,ATTRIBUTES,GRADES,NEWCOMER_POOL,STAR_RATING,STAR_LIMIT,STARTER_COUNT,SQUAD_SIZE,EXPANDED_SQUAD_SIZE,SPECIALS,specialFor,completeLineups,hash,ability,legacyAbility,catalog,entryYear,expand,defaultLineups,project,validLineups,
  playerRating,rankPlayers,teamRatings,strength};
 root.YWProfiles=api;if(typeof module!=='undefined')module.exports=api;
 })(typeof window==='undefined'?globalThis:window);
@@ -2501,7 +2502,7 @@ class Season{
   const allowed=[...this.lineups[fixture.a],...this.lineups[fixture.b]];
   const legacy=(restoring||legacyGroup)&&fixture.group;
   if(!regulationResult(result,fixture.bestOf)&&!(legacy&&regulationResult(result,5)))return false;
-  if(result.appearances!==undefined&&(!Array.isArray(result.appearances)||result.appearances.length>P.SQUAD_SIZE*2||
+  if(result.appearances!==undefined&&(!Array.isArray(result.appearances)||result.appearances.length>allowed.length||
      new Set(result.appearances).size!==result.appearances.length||
      result.appearances.some(player=>!allowed.includes(player))))return false;
   if(result.stamina!==undefined&&(!C.validStamina(result.stamina)||
@@ -2509,7 +2510,7 @@ class Season{
   if(id==='final'&&!restoring){
    const final=this.fixture('final');
    this.finalClubs={teams:[final.a,final.b],homeTeam:final.homeTeam,
-    lineups:[final.a,final.b].map(team=>[...this.lineups[team]])};
+    lineups:[final.a,final.b].map(team=>this.roster.teams.find(t=>t.id===team).members.map(p=>p.id))};
   }
   this.results[id]=result;
   if(!restoring&&result.stamina)Object.assign(this.stamina,result.stamina);
@@ -2625,7 +2626,7 @@ class Season{
      intake.some(i=>!i||!Object.hasOwn(lineups,i.team)||!Array.isArray(i.graduates)||!Array.isArray(i.recruits)||
       (i.stars!==undefined&&(!Array.isArray(i.stars)||!i.stars.every(id=>i.graduates.includes(id))))||
       (i.missed!==undefined&&(!Array.isArray(i.missed)||!i.missed.every(g=>g===2||g===3)))||
-      i.graduates.length!==i.recruits.length||i.recruits.length>P.SQUAD_SIZE||
+      i.graduates.length!==i.recruits.length||i.recruits.length>P.EXPANDED_SQUAD_SIZE||
       !i.graduates.every(id=>P.catalog(base,id)?.first<year&&!active.includes(id))||
       !i.recruits.every(id=>P.catalog(base,id)?.entryYear===year&&lineups[i.team].includes(id))))invalid();
   const records=intake.map(record=>{
@@ -2647,7 +2648,7 @@ class Season{
    const snap=data.finalClubs;
    if(!Array.isArray(snap.teams)||snap.teams.length!==2||!snap.teams.every(id=>base.teams.some(t=>t.id===id))||
       !Array.isArray(snap.lineups)||snap.lineups.length!==2||
-      !snap.lineups.every(group=>Array.isArray(group)&&[6,7,P.SQUAD_SIZE].includes(group.length)&&group.every(id=>P.catalog(base,id))))invalid();
+      !snap.lineups.every(group=>Array.isArray(group)&&[6,P.SQUAD_SIZE,P.EXPANDED_SQUAD_SIZE].includes(group.length)&&group.every(id=>P.catalog(base,id))))invalid();
    m.finalClubs=snap;
   }
   for(const f of m.regular)if(data.results[f.id]&&!m.record(f.id,data.results[f.id],{restoring:true}))invalid();
@@ -2699,7 +2700,7 @@ function portrait(player){
  return img;
 }
 const phaseName={ready:'待举办',regular:'积分赛',playoffs:'淘汰赛',complete:'已完赛'};
-const slots=['左前攻手','二传组织','左后防守','右前攻手','右后防守',...Array.from({length:P.SQUAD_SIZE-P.STARTER_COUNT},(_,i)=>'替补 '+(i+1))];
+const slots=['前位攻手','二传组织','后位防守',...Array.from({length:P.SQUAD_SIZE-P.STARTER_COUNT},(_,i)=>'替补 '+(i+1))];
 function mount(controller){
  const section=document.getElementById('leagueContent'),nav=document.getElementById('leagueNav');
  let page='cover',teamId='chn_01',round=null,group='A',gradeFilter=1,venueMessage='',matchupId=null,allStars=false;
@@ -2959,7 +2960,7 @@ function mount(controller){
    };
    row.append(stat(0),node('span','comparison-label',label),stat(1));metrics.append(row);
   }
-  wrap.append(metrics,node('p','matchup-meta','能力数据按当前首发五人计算。'));
+  wrap.append(metrics,node('p','matchup-meta','能力数据按当前首发三人计算。'));
   return wrap;
  }
  function recruiting(){
@@ -3166,7 +3167,7 @@ class Match{
    const attacking=live&&SETS.has(plan.kind);
    const near={x:side*(attacking?(deceptive?1.72:2.25):nearDepth),y:clamp(plan.y+lane*(deceptive?1.45:1.8),-3.7,3.7)};
    const far={x:side*(attacking?4.25:coverDepth),y:clamp(plan.y*(scramble?.72:live?.46:1)-lane*(deceptive?2.8:scramble?1.55:2.05),-3.9,3.9)};
-   for(const [i,first] of mates.entries()){
+   for(const first of mates){
     for(const second of mates){
     if(first===second)continue;
     const prior=plan.support?.[first.id],switchCost=prior&&Math.abs(prior.x)>4?.16:0;
@@ -3354,14 +3355,14 @@ class Match{
   return gap(b)-gap(a);});this.rallyService={team:p.team,kind:this.serveStyle,player:p.id,received:false};this.serveStats[this.serveStyle]??={attempts:0,aces:0,errors:0};this.serveStats[this.serveStyle].attempts++;this.launch(p,this.serveStyle,candidates[0],profile.duration);}
 
  snapshot(){const {roster,teams,players,plan,rng,...state}=this;return {schema:2,teams:teams.map(t=>t.id),state,players,rng:rng.s,plan:plan?{...plan,p:plan.p.id}:null};}
- static restore(roster,data,options={}){if(!L.snapshotValid(data,roster))throw Error('存档版本或球队无效');const m=new Match(roster,data.teams,data.state.seed,data.state.quick,{homeTeam:data.state.homeTeam,coaching:options.coaching??data.state.coaching,playoff:options.playoff??data.state.playoff});const savedCount=data.players.length/2,expanding=m.teamSize(0)>savedCount;
+ static restore(roster,data,options={}){if(!L.snapshotValid(data,roster))throw Error('存档版本或球队无效');const m=new Match(roster,data.teams,data.state.seed,data.state.quick,{homeTeam:data.state.homeTeam,coaching:options.coaching??data.state.coaching,playoff:options.playoff??data.state.playoff});const savedCount=data.players.length/2,expanding=m.teamSize(0)>savedCount,shrinking=m.teamSize(0)<savedCount;
  const sidelineKeys=['bench','coaches','coachExits','scoreTrend'];
  for(const key of [...Object.keys(m),'lastPlayer','looseBall','lastPoint','eventSerial','winTime']){
   if(['roster','teams','players','plan','rng'].includes(key)||!Object.hasOwn(data.state,key))continue;
   if(sidelineKeys.includes(key)&&data.state.coaching!==true)continue;
   m[key]=data.state[key];
  }
- m.stats=S.restore(data.state.stats,data.state.events,m.teams.flatMap(t=>t.playerIds.slice(0,savedCount)));
+ m.stats=S.restore(data.state.stats,data.state.events,m.teams.flatMap(t=>t.members?t.members.slice(0,savedCount).map(p=>p.id):t.playerIds.slice(0,savedCount)));
  if(options.coaching!==undefined)m.coaching=options.coaching;
  if(options.playoff!==undefined)m.playoff=options.playoff;
  m.coaches=m.coaches.map(coach=>({...C.unit(),...coach}));
@@ -3388,6 +3389,41 @@ class Match{
   if(m.state!=='finished')for(const p of added)S.enter(m.stats,p.id);
   m.coachExits=[];
  }
+ if(shrinking){
+  // Keep the completed points and sets. An unfinished rally is replayed with three legal players.
+  const eligible=new Set(m.teams.flatMap(t=>t.members.map(p=>p.id)));
+  const priorBench=m.bench;
+  const selectedBench=[];
+  m.players=[0,1].flatMap(team=>{
+   const count=m.teamSize(team),oldActive=data.players.filter(p=>p.team===team);
+   const oldServer=oldActive[m.servers[team]]?.id;
+   const previous=new Map([...oldActive,...priorBench[team]].map(p=>[p.id,p]));
+   const members=m.teams[team].members;
+   const preferred=oldActive.filter(p=>eligible.has(p.id));
+   if(preferred.some(p=>p.id===oldServer)&&preferred.findIndex(p=>p.id===oldServer)>=count){
+    const server=preferred.find(p=>p.id===oldServer);
+    preferred.splice(preferred.indexOf(server),1);preferred.unshift(server);
+   }
+   const picked=[...preferred.map(p=>p.id),...members.filter(p=>!preferred.some(q=>q.id===p.id)).map(p=>p.id)].slice(0,count);
+   const players=picked.map((id,role)=>{
+    const card=roster.players[id],old=previous.get(id),position=m.formation(team,role);
+    if(m.state!=='finished'&&(!m.stats.players[id]?.played||!oldActive.some(p=>p.id===id)))S.enter(m.stats,id);
+    return {id,team,role,...position,tx:position.x,ty:position.y,z:0,jv:0,vx:0,vy:0,moveSpeed:0,stride:role,
+     stamina:old?C.energy(old):100,trackDisplacement:true,action:'ready',motion:{name:'ready',age:0},
+     skills:skillsFor(id,role,card.profile),speed:speedFor(5.7,card.profile)};
+   });
+   m.servers[team]=Math.max(0,picked.indexOf(oldServer));
+   selectedBench[team]=members.filter(p=>!picked.includes(p.id)).map(p=>{
+    const old=previous.get(p.id);
+    return {id:p.id,stamina:old?C.energy(old):100,...(old?.leftAt===undefined?{}:{leftAt:old.leftAt})};
+   });
+   return players;
+  });
+  m.bench=selectedBench;m.coachExits=[];m.defensiveChase=null;
+  m.specialUsed=Object.fromEntries(Object.entries(m.specialUsed).filter(([id])=>eligible.has(id)));
+  if(m.lastSpecial&&!eligible.has(m.lastSpecial.player))m.lastSpecial=null;
+  if(m.lastHit?.special&&!eligible.has(m.lastHit.player))delete m.lastHit.special;
+ }
  if(roster.profiled&&data.state.ratingRevision!==1){
   // Earlier saves may contain cached movement and skill values from adjusted profiles.
   m.ratingRevision=1;
@@ -3409,7 +3445,11 @@ class Match{
   const available=m.teams[team].members||C.reserves(m.teams[team]);
   return [...kept,...available.filter(p=>!present.has(p.id)).map(p=>({id:p.id,stamina:100}))];
  });
- m.rng=new RNG(data.rng);m.plan=data.plan?{...data.plan,p:m.players.find(p=>p.id===data.plan.p)}:null;if(expanding&&m.plan){m.assignSupport(m.plan);m.assignBlock(m.plan);}if(m.looseBall&&m.state!=='prepare')m.looseBall=m.ball;return m;}
+ m.rng=new RNG(data.rng);m.plan=!shrinking&&data.plan?{...data.plan,p:m.players.find(p=>p.id===data.plan.p)}:null;
+ if(shrinking&&['rally','prepare'].includes(m.state)){
+  m.state='prepare';m.lastPlayer=null;m.stats.last=null;m.looseBall=null;m.resetPositions(true);m.message='准备发球';
+ }
+ if(expanding&&m.plan){m.assignSupport(m.plan);m.assignBlock(m.plan);}if(m.looseBall&&m.state!=='prepare')m.looseBall=m.ball;return m;}
  predict(z){return B.predict(this.ball,z);}
  stance(kind,dest,team){
   const side=this.side(team),offset=contactProfiles[kind].offset*(kind==='backSet'?-1:1);
@@ -4214,10 +4254,10 @@ function make(canvas,renderer){
   const figure=(p,club,x,y,face,pose,phase)=>artist.avatar(
    {...p,motion:{name:pose,age:phase}},club,{x,y},face,null,1.16
   );
-  const championSpots=[227,413,170,470];
-  winner.members.slice(1,5).forEach((p,i)=>figure(p,winner,championSpots[i],326,i%2?-1:1,'celebrate',.32+Math.sin(age*(3.2+i*.3))*.13));
+  const championSpots=[205,435];
+  winner.members.slice(1,3).forEach((p,i)=>figure(p,winner,championSpots[i],326,i%2?-1:1,'celebrate',.32+Math.sin(age*(3.2+i*.3))*.13));
   const rig=figure(winner.members[0],winner,320,326,1,'celebrate',.1+lift*.47);
-  runner.members.slice(0,5).forEach((p,i)=>figure(p,runner,558+i*57,355,i<2?1:-1,'sideline',(age+i*.35)%1.5));
+  runner.members.slice(0,3).forEach((p,i)=>figure(p,runner,582+i*90,355,i===0?1:-1,'sideline',(age+i*.35)%1.5));
   if(rig){
    const [a,b]=rig.arms.map(arm=>arm.hand);
    const y=326-Math.max(a.y,b.y)*80;
@@ -4757,7 +4797,7 @@ function showAwards(){
 }
 $('closeAward').onclick=()=>awardDialog.close();
 function currentSave(){
- const lineups=Object.fromEntries(match.roster.teams.map(club=>[club.id,club.members.map(p=>p.id)]));
+ const lineups=Object.fromEntries(match.roster.teams.map(club=>[club.id,[...club.members,...club.pastMembers].map(p=>p.id)]));
  return {version:5,season:season.save(),friendlyVenue,lastAwardYear,current:{match:match.snapshot(),fixture:activeFixture,
   year:match.roster.year,seasonYear:season.year,league:matchIsLeague,lineups,enrollments:match.roster.enrollments,venue:renderer.venue[0],serveMode,rate,autoLeague}};
 }
