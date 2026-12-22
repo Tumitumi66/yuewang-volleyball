@@ -1745,6 +1745,7 @@ root.YWTactics=api;if(typeof module!=='undefined')module.exports=api;
 (function(root){
 const T=typeof module!=='undefined'?require('./tactics.js'):root.YWTactics;
 const clamp=(n,min,max)=>Math.max(min,Math.min(max,n));
+const TIMEOUT_DURATION=8,TIMEOUT_RECOVERY=50;
 const reserves=team=>team.members?.slice(3)||team.playerIds.map((artId,i)=>({
  id:team.id+'_0'+(i+4),artId,number:'0'+(i+4)
 }));
@@ -1769,6 +1770,10 @@ const pace=p=>.48+.52*Math.sqrt(capacity(p));
 const reaction=p=>(p.skills?.reaction??.12)+.26*(1-capacity(p))**1.6;
 const power=p=>.55+.45*capacity(p);
 const recoverRally=match=>{for(const p of match.players)drain(p,-10);};
+function recoverTimeout(match,dt){
+ const elapsed=clamp(dt,0,match.wait);
+ for(const p of match.players)drain(p,-TIMEOUT_RECOVERY*elapsed/TIMEOUT_DURATION);
+}
 function refill(match){
  for(const p of [...match.players,...match.bench.flat()])p.stamina=100;
 }
@@ -1890,7 +1895,6 @@ function chooseReplacement(match,team){
 
 function tick(match,dt){
  const live=match.state==='rally',rest=match.state==='interval';
- if(match.timeout)for(const p of match.players)drain(p,-(p.team===match.timeout.team?1.55:.95)*dt);
  for(const p of match.players){
   const speed=p.moveSpeed||0;
   const cost=live&&speed>.55?.18+speed*speed*(match.roster.profiled?.108:.058):0;
@@ -1902,7 +1906,7 @@ function tick(match,dt){
   drain(p,-recovery*dt);
  }
 }
-const api={reserves,member,unit,bench,station,energy,pace,portion,capacity,reaction,power,recoverRally,refill,validStamina,drain,effective,speak,review,chooseTimeout,chooseReplacement,tick};
+const api={TIMEOUT_DURATION,TIMEOUT_RECOVERY,reserves,member,unit,bench,station,energy,pace,portion,capacity,reaction,power,recoverRally,recoverTimeout,refill,validStamina,drain,effective,speak,review,chooseTimeout,chooseReplacement,tick};
 root.YWCoach=api;if(typeof module!=='undefined')module.exports=api;
 })(typeof window==='undefined'?globalThis:window);
 
@@ -1943,7 +1947,7 @@ function snapshotValid(d,roster){const finite=n=>typeof n==='number'&&Number.isF
  if(s.specialUsed!==undefined&&(!s.specialUsed||typeof s.specialUsed!=='object'||Array.isArray(s.specialUsed)||
   Object.entries(s.specialUsed).some(([id,rally])=>!teams.some(team=>team.playerIds.includes(id)||C.reserves(team).some(p=>p.id===id))||!Number.isInteger(rally)||rally<1||rally>s.rally)))return false;
  if(s.lastSpecial&&(![0,1].includes(s.lastSpecial.team)||typeof s.lastSpecial.skill!=='string'||!finite(s.lastSpecial.at)||!finite(s.lastSpecial.cost)||!teams[s.lastSpecial.team].members?.some(p=>p.id===s.lastSpecial.player)))return false;
- if(s.timeout&&(!s.coaching||s.state!=='point'||![0,1].includes(s.timeout.team)||s.wait<0||s.wait>8))return false;
+ if(s.timeout&&(!s.coaching||s.state!=='point'||![0,1].includes(s.timeout.team)||s.wait<0||s.wait>C.TIMEOUT_DURATION))return false;
  if(Array.isArray(s.coaches)&&s.coaches.some(c=>c.timeouts!==undefined&&(!Number.isInteger(c.timeouts)||c.timeouts<0||c.timeouts>2||!finite(c.lastTimeout))))return false;
  if(['flyDive','pancake'].includes(d.plan?.kind)&&(![1,-1].includes(d.plan.face)||!finite(d.plan.target?.x)||!finite(d.plan.target?.y)))return false;
  if(d.players.some(p=>['flyDive','pancake'].includes(p?.motion?.name)&&![1,-1].includes(p.diveFace)||
@@ -2324,11 +2328,12 @@ function fastResult(roster,fixture,seed){
   const setVariation=(next()-.5)*.11;
   while(!L.setWon(score,goal)){
    rally++;
+   let timeoutTaken=false;
    for(const [team,group] of squads.entries()){
     const deficit=score[1-team]-score[team],average=group.active.reduce((n,p)=>n+stamina[p.id],0)/3;
-    if(group.timeouts&&rally-group.lastTimeout>=5&&(run[1-team]>=3&&deficit>=3||average<43)){
-     group.timeouts--;group.lastTimeout=rally;run[1-team]=0;adjustment[team]=Math.min(.035,adjustment[team]+.018);
-     for(const p of group.active)stamina[p.id]=Math.min(100,stamina[p.id]+12);
+    if(!timeoutTaken&&group.timeouts&&rally-group.lastTimeout>=5&&(run[1-team]>=3&&deficit>=3||average<43)){
+     timeoutTaken=true;group.timeouts--;group.lastTimeout=rally;run[1-team]=0;adjustment[team]=Math.min(.035,adjustment[team]+.018);
+     for(const squad of squads)for(const p of squad.active)stamina[p.id]=Math.min(100,stamina[p.id]+C.TIMEOUT_RECOVERY);
     }
     const tired=group.active.reduce((a,p)=>stamina[p.id]<stamina[a.id]?p:a);
     const fit=p=>P.playerRating(p)+stamina[p.id]*.42;
@@ -3664,19 +3669,19 @@ class Match{
   });
  }
  simulate(dt=DT){this.simTime+=dt;this.players.forEach(p=>{A.tick(p,dt);if(p.diveFlight){this.advanceDive(p);return;}if(p.z>0||p.jv>0){if(['point','interval','finished'].includes(this.state)){p.x+=p.vx*dt;p.y+=p.vy*dt;}p.z+=p.jv*dt-.5*G*dt*dt;p.jv-=G*dt;if(p.z<=0){const from=A.pose({...p,z:.001,jv:Math.min(p.jv,-.01)});p.z=0;p.jv=0;this.action(p,'land');p.motion.from=from;p.motion.blendAge=0;this.emit('land',{player:p.id});}}});this.stepLoose(dt);if(this.state==='finished')return;if(this.started&&!this.timeout)this.time+=dt;
- if(this.state!=='rally'){this.wait-=dt;if(this.state==='prepare'){this.prepareServe(dt);return;}this.players.forEach(p=>{if(p.motion.name==='celebrate'&&p.motion.age<A.ACTIONS.celebrate.duration)return;this.locomotion(p);});if(this.wait<=0){
+ if(this.state!=='rally'){if(this.timeout)C.recoverTimeout(this,dt);this.wait-=dt;if(this.state==='prepare'){this.prepareServe(dt);return;}this.players.forEach(p=>{if(p.motion.name==='celebrate'&&p.motion.age<A.ACTIONS.celebrate.duration)return;this.locomotion(p);});if(this.wait<=0){
   if(this.timeout)this.timeout=null;
   else if(this.coaching&&this.state==='point'){
    const team=C.chooseTimeout(this);
    if(team!==undefined){
     const coach=this.coaches[team];
     coach.timeouts--;coach.lastTimeout=this.rally;
-    this.timeout={team};this.wait=8;
+    this.timeout={team};this.wait=C.TIMEOUT_DURATION;
     const message=this.teams[team].name+'请求战术暂停';
     this.message=message;
     C.review(this,team,true);
     const instruction=coach.message||'稳住一传，后排跟上补位。';
-    C.speak(this,team,'暂停恢复体力。'+instruction,8);
+    C.speak(this,team,'暂停恢复体力。'+instruction,C.TIMEOUT_DURATION);
     this.emit('timeout',{team,remaining:coach.timeouts});
     return;
    }
@@ -4724,7 +4729,7 @@ function updateUI(){const m=match;updateFitness();updateMatchData();updateCrowd(
  const f=season.fixture(activeFixture),betweenSets=['interval','finished'].includes(m.state),threat=m.pointThreat();
  $('matchtitle').textContent=(f?'第 '+season.year+' 赛季 · '+YWSeason.monthOf(f)+' 月 · '+(f.label||f.group+' 组 · 第 '+f.round+' 轮'):'邀请赛')+' · '+(m.bestOf===3?'三局两胜':'五局三胜')+(m.quick?' · 目标 7 分':' · 目标 '+m.setTarget(m.history.length-Number(betweenSets))+' 分')+(m.playoff?' · 全力对决':'')+' · '+m.teams[m.homeTeam].name+'主场';$('setLabel').textContent='第 '+(m.history.length+Number(!betweenSets))+' 局'+
   (threat?' · '+m.teams[threat.team].name+(threat.matchPoint?'赛点':'局点'):'');
- const t=Math.floor(m.time);$('timer').textContent=(t>=3600?Math.floor(t/3600)+':':'')+String(Math.floor(t/60)%60).padStart(2,'0')+':'+String(t%60).padStart(2,'0');$('speed').textContent=m.lastHit?m.lastHit.speed.toFixed(2):'—';$('height').textContent=m.lastHit?m.lastHit.height.toFixed(2):'—';$('rallyLabel').textContent='回合 '+m.rally+' · '+m.rallyContacts+' 次触球';$('actionLabel').textContent=m.lastHit?.special&&m.simTime-m.lastHit.at<1.2?m.roster.players[m.lastHit.player].name+' · '+m.lastHit.special:m.message;$('modeLabel').textContent='ACE '+m.aces[teamOnSide(m,0)]+' : '+m.aces[teamOnSide(m,1)]+' · '+m.teams[m.homeTeam].name+'主场';$('notice').classList.toggle('inactive',m.state==='rally');$('notice').classList.toggle('winner',m.state==='finished');$('notice').textContent=m.timeout?m.message+' · '+Math.max(1,Math.ceil(m.wait))+' 秒':m.state==='prepare'?'准备发球 · '+Math.max(1,Math.ceil(m.wait)):m.message;
+ const t=Math.floor(m.time);$('timer').textContent=(t>=3600?Math.floor(t/3600)+':':'')+String(Math.floor(t/60)%60).padStart(2,'0')+':'+String(t%60).padStart(2,'0');$('speed').textContent=m.lastHit?m.lastHit.speed.toFixed(2):'—';$('height').textContent=m.lastHit?m.lastHit.height.toFixed(2):'—';$('rallyLabel').textContent='回合 '+m.rally+' · '+m.rallyContacts+' 次触球';$('actionLabel').textContent=m.lastHit?.special&&m.simTime-m.lastHit.at<1.2?m.roster.players[m.lastHit.player].name+' · '+m.lastHit.special:m.message;$('modeLabel').textContent='ACE '+m.aces[teamOnSide(m,0)]+' : '+m.aces[teamOnSide(m,1)]+' · '+m.teams[m.homeTeam].name+'主场';$('notice').classList.toggle('inactive',m.state==='rally');$('notice').classList.toggle('winner',m.state==='finished');$('notice').textContent=m.timeout?m.message+' · 恢复体力 '+Math.max(1,Math.ceil(m.wait))+' 秒':m.state==='prepare'?'准备发球 · '+Math.max(1,Math.ceil(m.wait)):m.message;
  if(simulationPending){
   $('notice').classList.remove('inactive');$('notice').textContent='正在快速结算…';
  }
