@@ -2618,6 +2618,7 @@ root.YWSeason=api;if(typeof module!=='undefined')module.exports=api;
 ;
 (function(root){
 const P=root.YWProfiles;
+const FEATURED_SENIOR_RATING=76;
 const node=(tag,cls,text)=>{
  const e=document.createElement(tag);
  if(cls)e.className=cls;
@@ -2929,9 +2930,12 @@ function mount(controller){
    pick.setAttribute('aria-pressed',String(gradeFilter===key));filters.append(pick);
   }
   wrap.append(filters);
+  const senior=gradeFilter===2||gradeFilter===3;
+  if(senior)wrap.append(node('p','market-reason','仅展示该年级综合 '+FEATURED_SENIOR_RATING+' 分及以上的现役球员。'));
   for(const team of m.roster.teams){
    const graduation=m.intake.find(item=>item.team===team.id);
-   const players=gradeFilter?team.members.filter(p=>p.grade===gradeFilter):
+   const players=gradeFilter?P.rankPlayers(team.members.filter(p=>p.grade===gradeFilter&&
+    (!senior||P.playerRating(p)>=FEATURED_SENIOR_RATING))):
     (graduation?.graduates||[]).map(id=>P.catalog(m.base,id));
    if(!players.length)continue;
    const card=node('article','market-offer'),head=node('header');
@@ -2941,14 +2945,14 @@ function mount(controller){
    card.append(node('p','market-reason',P.STYLES[team.style].team+' · 首发实力 '+(Number.isFinite(previous)?previous.toFixed(1)+' → ':'')+rating));
    for(const p of players){
     const row=node('p','market-reason',p.name+' · '+(p.nationality||'日本')+' · '+(gradeFilter===0?'已毕业':
-     (recruited.has(p.id)?(p.grade===1?'新生入部 · ':'转入球队 · '):'')+P.STYLES[p.profile.type].label));
+     (p.grade===1&&recruited.has(p.id)?'新生入部 · ':'')+P.STYLES[p.profile.type].label+' · 综合 '+P.playerRating(p).toFixed(1)));
     if((gradeFilter?m.roster.stars:graduation?.stars)?.includes(p.id))row.append(starMark());
     if(gradeFilter&&p.special)row.append(node('small','market-skill',' · '+p.special.name));
     card.append(row);
    }
    grid.append(card);
   }
-  if(!grid.children.length)grid.append(node('p','season-empty',gradeFilter?'当前没有该年级球员':'首次升学后会显示毕业记录。'));
+  if(!grid.children.length)grid.append(node('p','season-empty',senior?'当前没有达到实力展示标准的该年级球员。':gradeFilter?'当前没有该年级球员':'首次升学后会显示毕业记录。'));
   wrap.append(grid);return wrap;
  }
  function venues(){
