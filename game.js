@@ -1757,7 +1757,7 @@ root.YWTactics=api;if(typeof module!=='undefined')module.exports=api;
 (function(root){
 const T=typeof module!=='undefined'?require('./tactics.js'):root.YWTactics;
 const clamp=(n,min,max)=>Math.max(min,Math.min(max,n));
-const TIMEOUT_DURATION=8,TIMEOUT_RECOVERY=50,RALLY_REST=4.2,STAMINA_COST=.60;
+const TIMEOUT_DURATION=8,TIMEOUT_RECOVERY=50,RALLY_REST=4.2,STAMINA_COST=.66;
 const averageEnergy=players=>players.reduce((sum,p)=>sum+energy(p),0)/players.length;
 const reserves=team=>team.members?.slice(team.playerIds.length)||team.playerIds.map((artId,i)=>({
  id:team.id+'_0'+(i+4),artId,number:'0'+(i+4)
@@ -2069,7 +2069,7 @@ const STYLES={
 const ATTRIBUTES={power:'力量',agility:'敏捷',defense:'防守',technique:'技术',endurance:'耐力'};
 const NEWCOMER_POOL=120;
 const GRADES=['一年级','二年级','三年级'];
-const STAR_RATING=81, STAR_LIMIT=4, STARTER_COUNT=3, SQUAD_SIZE=7, EXPANDED_SQUAD_SIZE=10;
+const STAR_RATING=81, STAR_LIMIT=5, STARTER_COUNT=3, SQUAD_SIZE=7, EXPANDED_SQUAD_SIZE=10;
 const SPECIALS={
  power:{name:'重炮扣球',cost:26,description:'加快重扣球速'},
  agility:{name:'闪电移动',cost:22,description:'短时间加快追球脚步与反应'},
